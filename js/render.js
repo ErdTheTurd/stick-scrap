@@ -615,12 +615,13 @@ export function drawRagdollStick(ctx, f, opts = {}) {
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.strokeStyle = color;
-  ctx.lineWidth = 9;
+  const corpse = !f.alive;
+  ctx.lineWidth = corpse ? 6 : 9;
   // legs, then torso, then arms
   seg(ctx, P[HIP], P[LKN]); seg(ctx, P[LKN], P[LF]);
   seg(ctx, P[HIP], P[RKN]); seg(ctx, P[RKN], P[RF]);
   seg(ctx, P[HIP], P[NECK]);
-  ctx.lineWidth = 8;
+  ctx.lineWidth = corpse ? 5.5 : 8;
   seg(ctx, P[NECK], P[LEL]); seg(ctx, P[LEL], P[LH]);
   seg(ctx, P[NECK], P[REL]); seg(ctx, P[REL], P[RH]);
   seg(ctx, P[NECK], P[HEAD]);
@@ -639,7 +640,7 @@ export function drawRagdollStick(ctx, f, opts = {}) {
   }
 
   ctx.beginPath();
-  ctx.arc(P[HEAD][0], P[HEAD][1], 13, 0, Math.PI * 2);
+  ctx.arc(P[HEAD][0], P[HEAD][1], corpse ? 10 : 13, 0, Math.PI * 2);
   ctx.fillStyle = f.alive && f.hurt > 0 ? "#ffffff" : color;
   ctx.fill();
 

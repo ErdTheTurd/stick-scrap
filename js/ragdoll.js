@@ -59,28 +59,35 @@ export function poseFor(f) {
     lh = [sx + dir * 8, sy + 16]; le = [sx + dir * 2, sy + 9];
     rh = [sx - dir * 10, sy + 18]; re = [sx - dir * 6, sy + 10];
     if (kind === 0) {
-      if (striking) { head[0] += dir * 26; head[1] += 4; neck[0] += dir * 14; }
-      else { head[0] -= dir * 14; head[1] -= 2; neck[0] -= dir * 6; }
+      // Headbutt: head pulls back, then drives forward.
+      if (striking) { head[0] += dir * 36; head[1] += 10; neck[0] += dir * 20; hip[0] += dir * 6; }
+      else { head[0] -= dir * 26; head[1] += 8; neck[0] -= dir * 14; hip[0] -= dir * 4; }
     } else if (kind === 1) {
-      if (striking) { lh = [sx + dir * 38, sy - 2]; le = [sx + dir * 20, sy + 1]; }
-      else { lh = [sx - dir * 20, sy + 2]; le = [sx - dir * 12, sy - 2]; }
+      // Hand punch: fist cocks back beside the head, then reaches straight out.
+      if (striking) { lh = [sx + dir * 48, sy - 2]; le = [sx + dir * 26, sy]; rh = [sx - dir * 16, sy + 14]; }
+      else { lh = [sx - dir * 30, sy - 10]; le = [sx - dir * 16, sy - 4]; rh = [sx + dir * 8, sy + 16]; }
     } else if (kind === 2) {
+      // Belly strike: torso folds back, then slams forward from the stomach.
       if (striking) {
-        hip[0] += dir * 16; neck[0] += dir * 24; head[0] += dir * 22;
-        lh = [sx + dir * 10, sy + 16]; rh = [sx + dir * 6, sy + 18];
-        le = [sx + dir * 4, sy + 10]; re = [sx + dir * 2, sy + 11];
+        hip[0] += dir * 24; neck[0] += dir * 32; head[0] += dir * 28; head[1] += 8;
+        lh = [sx + dir * 16, sy + 22]; rh = [sx + dir * 6, sy + 24];
+        le = [sx + dir * 8, sy + 14]; re = [sx + dir * 2, sy + 14];
       } else {
-        neck[0] -= dir * 14; head[0] -= dir * 16; hip[0] -= dir * 6;
-        lh = [sx - dir * 8, sy + 16]; rh = [sx - dir * 14, sy + 16];
+        neck[0] -= dir * 24; head[0] -= dir * 30; hip[0] -= dir * 10;
+        lh = [sx - dir * 4, sy + 24]; rh = [sx - dir * 16, sy + 22];
+        le = [sx - dir * 2, sy + 14]; re = [sx - dir * 10, sy + 13];
+        lk = [x - dir * 12, y - 16]; rk = [x + dir * 10, y - 14];
       }
     } else {
+      // Leg kick: knee lifts back, then the foot snaps forward.
       if (striking) {
-        rk = [x + dir * 22, y - 22]; rf = [x + dir * 46, y - 24];
-        lk = [x - dir * 8, y - 12]; lf = [x - dir * 12, y];
-        neck[0] -= dir * 6;
+        rk = [x + dir * 28, y - 28]; rf = [x + dir * 56, y - 30];
+        lk = [x - dir * 10, y - 12]; lf = [x - dir * 16, y];
+        neck[0] -= dir * 12; head[0] -= dir * 14;
       } else {
-        rk = [x - dir * 10, y - 28]; rf = [x - dir * 24, y - 22];
-        lk = [x + dir * 4, y - 12]; lf = [x + dir * 2, y];
+        rk = [x - dir * 8, y - 40]; rf = [x - dir * 32, y - 38];
+        lk = [x + dir * 2, y - 12]; lf = [x + dir * 4, y];
+        neck[0] += dir * 8; head[0] += dir * 6;
       }
     }
   } else if (f.swing > 0 && melee) {
@@ -280,41 +287,45 @@ function nudge(p, tx, ty, k) {
 // so the head, arms, and legs stay readable instead of piling into a lump.
 function sprawlIfResting(rag, rects) {
   const hip = rag.p[HIP];
-  // Constraint fixes change x without px, so judge rest by how far the hips moved.
   const speed = rag.hipWas ? Math.hypot(hip.x - rag.hipWas.x, hip.y - rag.hipWas.y) : 0;
   rag.hipWas = { x: hip.x, y: hip.y };
-  let floor = floorUnder(hip.x, hip.y, rects);
-  if (floor == null) {
-    // Hanging off a lip: use the nearest platform top beside the body.
-    let best = null, bestD = 80;
-    for (const r of rects) {
-      const dx = hip.x < r.x ? r.x - hip.x : hip.x > r.x + r.w ? hip.x - (r.x + r.w) : 0;
-      if (dx > 0 && dx < bestD && r.y > hip.y - 30) { bestD = dx; best = r.y; }
-    }
-    floor = best;
+  // Only settle when the hips are actually over a floor, not beside a wall.
+  let floor = null;
+  let host = null;
+  for (const r of rects) {
+    if (hip.x < r.x + 6 || hip.x > r.x + r.w - 6) continue;
+    if (r.y < hip.y - 16) continue;
+    if (floor == null || r.y < floor) { floor = r.y; host = r; }
   }
-  if (floor == null || hip.y < floor - 70) {
+  if (floor == null || hip.y < floor - 46 || hip.y > floor + 8) {
     rag.rest = 0;
     return;
   }
-  if (speed > 2.2 && (rag.rest || 0) < 0.2) return;
-  rag.rest = Math.min(1, (rag.rest || 0) + 0.08);
-  const k = 0.28 * rag.rest;
+  if (speed > 1.6 && (rag.rest || 0) < 0.25) return;
+  rag.rest = Math.min(1, (rag.rest || 0) + 0.045);
+  const k = 0.34 * rag.rest;
   const dir = rag.p[HEAD].x >= hip.x ? 1 : -1;
-  const base = floor - 8;
-  nudge(hip, hip.x, base - 6, k);
-  nudge(rag.p[NECK], hip.x + dir * 20, base - 12, k);
-  nudge(rag.p[HEAD], hip.x + dir * 34, base - 16, k);
-  nudge(rag.p[LEL], hip.x + dir * 8, base - 22, k);
-  nudge(rag.p[LH], hip.x - dir * 6, base - 28, k);
-  nudge(rag.p[REL], hip.x + dir * 26, base - 4, k);
-  nudge(rag.p[RH], hip.x + dir * 40, base - 2, k);
-  nudge(rag.p[LKN], hip.x - dir * 16, base - 10, k);
+  const base = floor - 4;
+  // Lie the torso down, and spread the arms and legs so the corpse still reads as a stick figure.
+  nudge(hip, hip.x, base - 5, k);
+  nudge(rag.p[NECK], hip.x + dir * 22, base - 10, k);
+  nudge(rag.p[HEAD], hip.x + dir * 36, base - 12, k);
+  nudge(rag.p[LEL], hip.x + dir * 4, base - 22, k);
+  nudge(rag.p[LH], hip.x - dir * 8, base - 34, k);
+  nudge(rag.p[REL], hip.x + dir * 18, base - 20, k);
+  nudge(rag.p[RH], hip.x + dir * 30, base - 30, k);
+  nudge(rag.p[LKN], hip.x - dir * 16, base - 7, k);
   nudge(rag.p[LF], hip.x - dir * 30, base - 4, k);
-  nudge(rag.p[RKN], hip.x - dir * 10, base - 18, k);
-  nudge(rag.p[RF], hip.x - dir * 22, base - 22, k);
+  nudge(rag.p[RKN], hip.x - dir * 10, base - 20, k);
+  nudge(rag.p[RF], hip.x - dir * 22, base - 32, k);
+  // Kill leftover slide once the body is settling.
+  if (rag.rest > 0.4) {
+    for (const p of rag.p) {
+      p.px += (p.x - p.px) * 0.18;
+    }
+  }
+  void host;
 }
-
 
 function collidePlank(pt, plank, radius) {
   const c = Math.cos(plank.ang), s = Math.sin(plank.ang);
@@ -389,7 +400,7 @@ export function stepRagdoll(f, rects, dt, planks = []) {
       for (let i = 0; i < N; i++) {
         const p = rag.p[i];
         let k = 0.10 * follow;
-        if ((f.charging || f.swing > 0) && !f.weapon) k = Math.max(k, 0.55);
+        if ((f.charging || f.swing > 0) && !f.weapon) k = Math.max(k, 0.72);
         if (i === HIP) k = 0.55;
         else if (i === NECK) k = 0.38 * follow + 0.08;
         else if (i === HEAD) k = 0.12 * follow;
@@ -412,12 +423,12 @@ export function stepRagdoll(f, rects, dt, planks = []) {
       if (dead) {
         // Keep arms and legs from folding shut, so a corpse stays a loose body
         // instead of collapsing into a ball.
-        minDist(rag.p[NECK], rag.p[LH], 16);
-        minDist(rag.p[NECK], rag.p[RH], 16);
-        minDist(rag.p[HIP], rag.p[LF], 17);
-        minDist(rag.p[HIP], rag.p[RF], 17);
-        minDist(rag.p[LF], rag.p[RF], 10);
-        minDist(rag.p[LH], rag.p[RH], 10);
+        minDist(rag.p[NECK], rag.p[LH], 20);
+        minDist(rag.p[NECK], rag.p[RH], 20);
+        minDist(rag.p[HIP], rag.p[LF], 22);
+        minDist(rag.p[HIP], rag.p[RF], 22);
+        minDist(rag.p[LF], rag.p[RF], 18);
+        minDist(rag.p[LH], rag.p[RH], 16);
         minDist(rag.p[LF], rag.p[HEAD], 26);
         minDist(rag.p[RF], rag.p[HEAD], 26);
         minDist(rag.p[LH], rag.p[HIP], 14);

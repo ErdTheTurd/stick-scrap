@@ -6,8 +6,8 @@ export const H = 720;
 
 export const MAPS = [
   {
-    name: "Scrapyard Steps",
-    bg: "#efe6d2",
+    name: "Snow Ledges",
+    theme: "snow",
     platforms: [
       { x: 140, y: 640, w: 1000, h: 26 },
       { x: 120, y: 470, w: 260, h: 20 },
@@ -28,7 +28,7 @@ export const MAPS = [
   },
   {
     name: "The Gap",
-    bg: "#e9e2cf",
+    theme: "cave",
     platforms: [
       { x: 60, y: 560, w: 420, h: 24 },
       { x: 800, y: 560, w: 420, h: 24 },
@@ -49,7 +49,7 @@ export const MAPS = [
   },
   {
     name: "Laser Loft",
-    bg: "#f1e8d6",
+    theme: "sunset",
     platforms: [
       { x: 0, y: 660, w: 1280, h: 60 },
       { x: 180, y: 500, w: 300, h: 18 },
@@ -72,8 +72,8 @@ export const MAPS = [
     ],
   },
   {
-    name: "Stacked Crates",
-    bg: "#ece3d0",
+    name: "Crate Cave",
+    theme: "crates",
     platforms: [
       { x: 100, y: 650, w: 1080, h: 30 },
       { x: 100, y: 520, w: 150, h: 130 },
@@ -95,8 +95,8 @@ export const MAPS = [
     ],
   },
   {
-    name: "Windmill",
-    bg: "#f0e7d4",
+    name: "Saw Pit",
+    theme: "saws",
     platforms: [
       { x: 340, y: 620, w: 600, h: 24 },
       { x: 60, y: 460, w: 260, h: 20 },

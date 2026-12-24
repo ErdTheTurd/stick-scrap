@@ -1,7 +1,7 @@
 import { W, H } from "./maps.js";
 import { createMatch, step, snapshot, fromSnapshot, tickParts, spawnPartsFor, rematch, COLORS, COLOR_NAMES } from "./sim.js";
 import { cpuInput } from "./cpu.js";
-import { drawMatch, drawStick, paper, INK } from "./render.js";
+import { drawMatch, drawStick, paper, DISPLAY, UI } from "./render.js";
 import { joinRoom, makeCode, cleanCode } from "./net.js";
 
 const canvas = document.getElementById("view");
@@ -320,10 +320,14 @@ function onlineSelfInput(f) {
 function drawTitle() {
   paper(ctx, "#efe6d2");
   ctx.textAlign = "center";
-  ctx.fillStyle = INK;
-  ctx.font = "bold 96px 'Courier New', monospace";
+  ctx.font = `150px ${DISPLAY}`;
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 16;
+  ctx.strokeStyle = "rgba(6, 10, 20, 0.9)";
+  ctx.strokeText("STICK SCRAP", W / 2, 170);
+  ctx.fillStyle = "#ffffff";
   ctx.fillText("STICK SCRAP", W / 2, 170);
-  ctx.font = "24px 'Courier New', monospace";
+  ctx.font = `28px ${UI}`;
   ctx.fillText("Grab a gun. Knock everyone off the platforms.", W / 2, 215);
 
   // decorative fighters
@@ -331,32 +335,31 @@ function drawTitle() {
     { slot: 0, x: 250, y: 600, vx: 0, vy: 0, face: 1, aim: -0.2, grounded: true, walk: 0, weapon: "shotgun", swing: 0, hurt: 0 },
     { slot: 1, x: 1030, y: 600, vx: 0, vy: 0, face: -1, aim: Math.PI + 0.2, grounded: true, walk: 0, weapon: "sword", swing: 0, hurt: 0 },
   ];
-  ctx.fillStyle = "#d9c9a6";
-  ctx.fillRect(150, 600, 980, 22);
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 3;
-  ctx.strokeRect(150, 600, 980, 22);
-  demo.forEach((f) => drawStick(ctx, f));
+  ctx.fillStyle = "#3f8f98";
+  ctx.fillRect(150, 600, 980, 40);
+  ctx.fillStyle = "#eef6f6";
+  ctx.fillRect(150, 600, 980, 8);
+  demo.forEach((f, i) => drawStick(ctx, f, { crown: i === 0 }));
 
   MENU.forEach((item, i) => {
     const y = 290 + i * 62;
     const sel = i === game.menuIndex;
-    ctx.font = sel ? "bold 34px 'Courier New', monospace" : "30px 'Courier New', monospace";
-    ctx.fillStyle = sel ? "#b5432c" : INK;
+    ctx.font = sel ? `44px ${DISPLAY}` : `38px ${DISPLAY}`;
+    ctx.fillStyle = sel ? "#ffd23f" : "rgba(255,255,255,0.85)";
     const label = item.id === "join" && game.joining ? `Join Online Room: ${game.joinCode}_` : item.label;
     ctx.fillText((sel ? "> " : "") + label + (sel ? " <" : ""), W / 2, y);
   });
-  ctx.font = "18px 'Courier New', monospace";
-  ctx.fillStyle = "#5b5146";
-  ctx.fillText("W/S or arrows to choose, Enter to pick.   M mutes sound.", W / 2, 665);
+  ctx.font = `22px ${UI}`;
+  ctx.fillStyle = "rgba(255,255,255,0.7)";
+  ctx.fillText("W/S or arrows to choose, Enter to pick.   M mutes sound.", W / 2, 688);
   drawNotice();
 }
 
 function drawNotice() {
   if (game.noticeT > 0 && game.notice) {
-    ctx.font = "bold 22px 'Courier New', monospace";
+    ctx.font = `28px ${UI}`;
     ctx.textAlign = "center";
-    ctx.fillStyle = "#b5432c";
+    ctx.fillStyle = "#ffd23f";
     ctx.fillText(game.notice, W / 2, 40);
   }
 }
@@ -364,42 +367,46 @@ function drawNotice() {
 function drawLobby() {
   paper(ctx, "#efe6d2");
   ctx.textAlign = "center";
-  ctx.fillStyle = INK;
-  ctx.font = "bold 60px 'Courier New', monospace";
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `72px ${DISPLAY}`;
   ctx.fillText(game.mode === "host" ? "YOUR ROOM" : "JOINED ROOM", W / 2, 130);
-  ctx.font = "bold 110px 'Courier New', monospace";
-  ctx.fillStyle = "#b5432c";
+  ctx.font = `150px ${DISPLAY}`;
+  ctx.lineWidth = 14;
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = "rgba(6, 10, 20, 0.9)";
+  ctx.strokeText(game.code, W / 2, 260);
+  ctx.fillStyle = "#ffd23f";
   ctx.fillText(game.code, W / 2, 260);
-  ctx.fillStyle = INK;
-  ctx.font = "24px 'Courier New', monospace";
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `28px ${UI}`;
   ctx.fillText("Share this code with your friends.", W / 2, 300);
 
   const guests = game.roster.filter((r) => r.role === "guest");
   const hasHost = game.roster.some((r) => r.role === "host") || game.mode === "host";
   const count = (hasHost ? 1 : 0) + guests.length;
-  ctx.font = "28px 'Courier New', monospace";
+  ctx.font = `32px ${UI}`;
   ctx.fillText(`${count} player${count === 1 ? "" : "s"} in the room (up to 4)`, W / 2, 370);
   for (let i = 0; i < 4; i++) {
     const x = W / 2 - 150 + i * 100;
-    ctx.fillStyle = i < count ? COLORS[i] : "rgba(31,27,23,0.12)";
+    ctx.fillStyle = i < count ? COLORS[i] : "rgba(255,255,255,0.14)";
     ctx.beginPath();
     ctx.arc(x, 420, 22, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = INK;
+    ctx.strokeStyle = "rgba(255,255,255,0.35)";
     ctx.lineWidth = 3;
     ctx.stroke();
   }
 
-  ctx.fillStyle = INK;
-  ctx.font = "26px 'Courier New', monospace";
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `30px ${UI}`;
   if (game.mode === "host") {
     ctx.fillText(`Computers fill empty spots: ${game.fillCpu ? "ON" : "OFF"}   (C to change)`, W / 2, 510);
     ctx.fillText("Press Enter to start", W / 2, 555);
   } else {
     ctx.fillText(hasHost ? "Waiting for the host to start..." : "Looking for the room...", W / 2, 530);
   }
-  ctx.font = "20px 'Courier New', monospace";
-  ctx.fillStyle = "#5b5146";
+  ctx.font = `22px ${UI}`;
+  ctx.fillStyle = "rgba(255,255,255,0.7)";
   ctx.fillText("Move with WASD or the arrow keys. Aim with the mouse. Click, F, or Space to shoot.", W / 2, 620);
   ctx.fillText("Esc leaves the room.", W / 2, 655);
   drawNotice();
@@ -534,8 +541,8 @@ function drawPlay() {
   const m = game.mode === "guest" ? game.guestMatch : game.match;
   if (!m) {
     paper(ctx, "#efe6d2");
-    ctx.fillStyle = INK;
-    ctx.font = "30px 'Courier New', monospace";
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `44px ${DISPLAY}`;
     ctx.textAlign = "center";
     ctx.fillText("Waiting for the match...", W / 2, H / 2);
     return;
@@ -556,14 +563,18 @@ function drawPlay() {
   drawMatch(ctx, m, view);
 
   ctx.save();
-  ctx.font = "16px 'Courier New', monospace";
-  ctx.fillStyle = "#5b5146";
+  ctx.font = `18px ${UI}`;
+  ctx.fillStyle = "rgba(255,255,255,0.7)";
   ctx.textAlign = "center";
   let hint = "";
   if (game.mode === "local") hint = "P1: A D move, W jump, F shoot     P2: arrows move, Up jump, / or Enter shoot";
   else if (game.mode === "solo") hint = "A D move, W jump (twice for a double jump), mouse aims, click or F shoots";
   else hint = "WASD or arrows to move, mouse aims, click or F shoots";
-  ctx.fillText(hint + "     Esc: menu", W / 2, H - 12);
+  if (m.phase === "intro") {
+    ctx.textAlign = "center";
+    ctx.fillStyle = "rgba(255,255,255,0.75)";
+    ctx.fillText(hint + "     Esc: menu", W / 2, 112);
+  }
   ctx.restore();
 }
 
@@ -594,7 +605,10 @@ function frame(now) {
   mouse.clicked = false;
   requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
+// Load the display fonts before the first frame so text never flashes in a fallback font.
+Promise.all([document.fonts.load("40px 'Bangers'"), document.fonts.load("24px 'Lilita One'")])
+  .catch(() => {})
+  .finally(() => requestAnimationFrame(frame));
 
 // Debug hook for testing.
 window.__stick = game;

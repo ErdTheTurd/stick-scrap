@@ -1,6 +1,7 @@
 // Stick Scrap simulation. Plain data in, plain data out, so the host can
 // run it and send snapshots to guests.
 import { MAPS, W, H } from "./maps.js";
+import { makeRagdoll, stepRagdoll, hitRagdoll, killRagdoll, packRagdoll, unpackRagdoll } from "./ragdoll.js";
 
 export const COLORS = ["#d8452f", "#2f6fd8", "#e0b21c", "#2f9a4a"];
 export const COLOR_NAMES = ["Red", "Blue", "Yellow", "Green"];
@@ -92,6 +93,7 @@ function startRound(m) {
       jumpHeld: false,
       punchSide: 1,
       deaths: 0,
+      rag: null,
     };
   });
   m.barrels = map.barrels.map((b, i) => ({ id: i, x: b.x, y: b.y, alive: true }));
@@ -161,6 +163,7 @@ function kill(m, f, killer) {
   if (!f.alive) return;
   f.alive = false;
   f.hp = 0;
+  killRagdoll(f, f.lastKx || 0, f.lastKy || -200);
   burst(m, f.x, f.y - 30, COLORS[f.slot], 22, 380);
   m.events.push({ t: "die", slot: f.slot, killer });
   if (f.weapon) {
@@ -175,6 +178,9 @@ function damage(m, f, amount, kx, ky, from) {
   f.hurt = 0.18;
   f.vx += kx;
   f.vy += ky;
+  f.lastKx = kx;
+  f.lastKy = ky;
+  hitRagdoll(f, kx, ky);
   burst(m, f.x, f.y - 34, COLORS[f.slot], 5, 180);
   if (f.hp <= 0) kill(m, f, from);
   else m.events.push({ t: "hit", slot: f.slot });
@@ -316,6 +322,11 @@ function laserOn(hz, t) {
   return ((t + hz.phase) % hz.period) < hz.on;
 }
 
+function stepRagdolls(m, dt) {
+  const rects = mapOf(m).platforms;
+  for (const f of m.fighters) stepRagdoll(f, rects, dt);
+}
+
 // inputs: array indexed by slot: {l, r, u, d, fire, aim|null}
 export function step(m, inputs, dt) {
   m.time += dt;
@@ -336,14 +347,19 @@ export function step(m, inputs, dt) {
       m.phase = "fight";
       m.events.push({ t: "fight" });
     }
+    stepRagdolls(m, dt);
     return;
   }
   if (m.phase === "over") {
     m.phaseT -= dt;
     if (m.phaseT <= 0) startRound(m);
+    else stepRagdolls(m, dt);
     return;
   }
-  if (m.phase === "done") return;
+  if (m.phase === "done") {
+    stepRagdolls(m, dt);
+    return;
+  }
 
   const map = mapOf(m);
   m.fightT = (m.fightT || 0) + dt;
@@ -483,6 +499,8 @@ export function step(m, inputs, dt) {
     for (const f of m.fighters) if (f.alive && f.y - 10 > floodTop) kill(m, f, -1);
   }
 
+  stepRagdolls(m, dt);
+
   const alive = m.fighters.filter((f) => f.alive);
   if (alive.length <= 1 && m.fighters.length > 1) {
     m.phase = "over";
@@ -528,7 +546,7 @@ export function snapshot(m) {
     mw: m.matchWinner,
     sc: m.players.map((p) => p.wins),
     kd: m.players.map((p) => [p.name, p.kind]),
-    f: m.fighters.map((f) => [r1(f.x), r1(f.y), r1(f.vx), r1(f.vy), f.face, r2(f.aim), Math.max(0, Math.round(f.hp)), f.alive ? 1 : 0, f.weapon || 0, f.ammo, r2(f.swing), r2(f.hurt), r2(f.walk), f.grounded ? 1 : 0, f.punchSide]),
+    f: m.fighters.map((f) => [r1(f.x), r1(f.y), r1(f.vx), r1(f.vy), f.face, r2(f.aim), Math.max(0, Math.round(f.hp)), f.alive ? 1 : 0, f.weapon || 0, f.ammo, r2(f.swing), r2(f.hurt), r2(f.walk), f.grounded ? 1 : 0, f.punchSide, packRagdoll(f)]),
     b: m.bullets.map((b) => [r1(b.x), r1(b.y), Math.round(b.vx), Math.round(b.vy)]),
     d: m.drops.map((d) => [r1(d.x), r1(d.y), d.weapon, r2(d.life)]),
     br: m.barrels.map((b) => (b.alive ? 1 : 0)),
@@ -551,6 +569,7 @@ export function fromSnapshot(s, prev) {
     slot: i, x: a[0], y: a[1], vx: a[2], vy: a[3], face: a[4], aim: a[5], hp: a[6], alive: !!a[7],
     weapon: a[8] || null, ammo: a[9], swing: a[10], hurt: a[11], walk: a[12], grounded: !!a[13], punchSide: a[14],
   }));
+  m.fighters.forEach((f, i) => unpackRagdoll(f, s.f[i][15]));
   m.bullets = s.b.map((a) => ({ x: a[0], y: a[1], vx: a[2], vy: a[3] }));
   m.drops = s.d.map((a) => ({ x: a[0], y: a[1], weapon: a[2], life: a[3] }));
   const map = MAPS[s.mi];

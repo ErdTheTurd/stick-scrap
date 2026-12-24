@@ -110,8 +110,12 @@ const sound = {
 
 // ---------- state ----------
 const game = {
-  screen: "menu", // menu | lobby | play
+  screen: "menu", // menu | controls | lobby | play
   mode: null, // solo | local | host | guest
+  scheme: "wasd", // wasd | arrows, chosen before every mode except same-keyboard
+  controlIndex: 0,
+  pendingStart: null, // solo | create | join
+  pendingCode: "",
   menuIndex: 0,
   match: null,
   cpuMem: {},
@@ -291,6 +295,22 @@ function p1Input(f, useMouse) {
   };
 }
 
+function arrowSelfInput(f) {
+  return {
+    l: keys.has("ArrowLeft"),
+    r: keys.has("ArrowRight"),
+    u: keys.has("ArrowUp"),
+    d: keys.has("ArrowDown"),
+    fire: keys.has("KeyF") || keys.has("Space") || keys.has("Slash") || mouse.down,
+    aim: f ? mouseAim(f) : null,
+  };
+}
+
+function selfInput(f, useMouse) {
+  if (game.scheme === "arrows") return arrowSelfInput(f);
+  return p1Input(f, useMouse);
+}
+
 function p2Input() {
   return {
     l: keys.has("ArrowLeft"),
@@ -303,17 +323,87 @@ function p2Input() {
 }
 
 function onlineSelfInput(f) {
-  // Online players can use either layout, plus the mouse to aim.
-  const a = p1Input(f, true);
-  const b = p2Input();
-  return {
-    l: a.l || b.l,
-    r: a.r || b.r,
-    u: a.u || b.u,
-    d: a.d || b.d,
-    fire: a.fire || b.fire,
-    aim: f && f.alive ? a.aim : null,
-  };
+  const inp = selfInput(f, true);
+  if (!(f && f.alive)) inp.aim = null;
+  return inp;
+}
+
+
+const CONTROLS = [
+  { id: "wasd", label: "WASD", detail: "A and D move, W jumps, S drops" },
+  { id: "arrows", label: "Arrow Keys", detail: "Left and Right move, Up jumps, Down drops" },
+];
+
+function askControls(pending, code = "") {
+  game.pendingStart = pending;
+  game.pendingCode = code;
+  game.controlIndex = game.scheme === "arrows" ? 1 : 0;
+  game.screen = "controls";
+}
+
+function finishControls() {
+  game.scheme = CONTROLS[game.controlIndex].id;
+  const pending = game.pendingStart;
+  const code = game.pendingCode;
+  game.pendingStart = null;
+  game.pendingCode = "";
+  if (pending === "solo") startLocal("solo");
+  else if (pending === "create") createOnline();
+  else if (pending === "join") joinOnline(code);
+  else game.screen = "menu";
+}
+
+function updateControls() {
+  if (wasPressed("Escape")) {
+    game.pendingStart = null;
+    game.pendingCode = "";
+    game.screen = "menu";
+    return;
+  }
+  if (wasPressed("KeyW", "ArrowUp", "KeyA", "ArrowLeft")) game.controlIndex = (game.controlIndex + CONTROLS.length - 1) % CONTROLS.length;
+  if (wasPressed("KeyS", "ArrowDown", "KeyD", "ArrowRight")) game.controlIndex = (game.controlIndex + 1) % CONTROLS.length;
+  let clickPick = false;
+  CONTROLS.forEach((_, i) => {
+    const y = 340 + i * 90;
+    if (Math.abs(mouse.y - (y - 12)) < 36 && Math.abs(mouse.x - W / 2) < 280) {
+      if (mouse.clicked) {
+        game.controlIndex = i;
+        clickPick = true;
+      }
+    }
+  });
+  if (wasPressed("Enter", "Space") || clickPick) finishControls();
+}
+
+function drawControls() {
+  paper(ctx, "#efe6d2");
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `78px ${DISPLAY}`;
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 12;
+  ctx.strokeStyle = "rgba(6, 10, 20, 0.9)";
+  ctx.strokeText("HOW DO YOU WANT TO MOVE?", W / 2, 180);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText("HOW DO YOU WANT TO MOVE?", W / 2, 180);
+  ctx.font = `26px ${UI}`;
+  ctx.fillStyle = "rgba(255,255,255,0.8)";
+  ctx.fillText("Pick one. You can aim with the mouse either way.", W / 2, 230);
+
+  CONTROLS.forEach((item, i) => {
+    const y = 340 + i * 90;
+    const sel = i === game.controlIndex;
+    ctx.font = sel ? `52px ${DISPLAY}` : `44px ${DISPLAY}`;
+    ctx.fillStyle = sel ? "#ffd23f" : "rgba(255,255,255,0.85)";
+    ctx.fillText((sel ? "> " : "") + item.label + (sel ? " <" : ""), W / 2, y);
+    ctx.font = `22px ${UI}`;
+    ctx.fillStyle = "rgba(255,255,255,0.7)";
+    ctx.fillText(item.detail, W / 2, y + 32);
+  });
+  ctx.font = `22px ${UI}`;
+  ctx.fillStyle = "rgba(255,255,255,0.7)";
+  ctx.fillText("Choose with W/S or the arrows, Enter to pick. Esc goes back.", W / 2, 640);
+  drawNotice();
 }
 
 // ---------- menus ----------
@@ -407,7 +497,7 @@ function drawLobby() {
   }
   ctx.font = `22px ${UI}`;
   ctx.fillStyle = "rgba(255,255,255,0.7)";
-  ctx.fillText("Move with WASD or the arrow keys. Aim with the mouse. Click, F, or Space to shoot.", W / 2, 620);
+  ctx.fillText(game.scheme === "arrows" ? "Move with the arrow keys. Aim with the mouse. Click, F, or Space to shoot." : "Move with WASD. Aim with the mouse. Click, F, or Space to shoot.", W / 2, 620);
   ctx.fillText("Esc leaves the room.", W / 2, 655);
   drawNotice();
 }
@@ -422,7 +512,7 @@ function updateMenu(dt) {
     else if (wasPressed("Enter") && game.joinCode.length === 4) {
       const code = cleanCode(game.joinCode);
       game.joining = false;
-      joinOnline(code);
+      askControls("join", code);
     }
     return;
   }
@@ -438,9 +528,9 @@ function updateMenu(dt) {
   const clickPick = mouse.clicked && MENU.some((_, i) => Math.abs(mouse.y - (290 + i * 62 - 10)) < 26);
   if (wasPressed("Enter", "Space") || clickPick) {
     const id = MENU[game.menuIndex].id;
-    if (id === "solo") startLocal("solo");
+    if (id === "solo") askControls("solo");
     if (id === "local") startLocal("local");
-    if (id === "create") createOnline();
+    if (id === "create") askControls("create");
     if (id === "join") {
       game.joining = true;
       game.joinCode = "";
@@ -505,7 +595,7 @@ function updatePlay(dt) {
   m.fighters.forEach((f, i) => {
     const p = m.players[i];
     if (p.kind === "cpu") inputs[i] = cpuInput(m, i, game.cpuMem);
-    else if (game.mode === "solo") inputs[i] = p1Input(f, true);
+    else if (game.mode === "solo") inputs[i] = selfInput(f, true);
     else if (game.mode === "local") inputs[i] = i === 0 ? p1Input(f, false) : p2Input();
     else if (game.mode === "host") inputs[i] = i === 0 ? onlineSelfInput(f) : game.guestInputs.get(i) || {};
   });
@@ -568,8 +658,8 @@ function drawPlay() {
   ctx.textAlign = "center";
   let hint = "";
   if (game.mode === "local") hint = "P1: A D move, W jump, F shoot     P2: arrows move, Up jump, / or Enter shoot";
-  else if (game.mode === "solo") hint = "A D move, W jump (twice for a double jump), mouse aims, click or F shoots";
-  else hint = "WASD or arrows to move, mouse aims, click or F shoots";
+  else if (game.scheme === "arrows") hint = "Arrows move, Up jumps (twice for a double jump), mouse aims, click or F shoots";
+  else hint = "A D move, W jump (twice for a double jump), mouse aims, click or F shoots";
   if (m.phase === "intro") {
     ctx.textAlign = "center";
     ctx.fillStyle = "rgba(255,255,255,0.75)";
@@ -590,6 +680,7 @@ function frame(now) {
   game.noticeT -= dt;
 
   if (game.screen === "menu") updateMenu(dt);
+  else if (game.screen === "controls") updateControls();
   else if (game.screen === "lobby") updateLobby();
   else if (game.screen === "play") updatePlay(dt);
 
@@ -597,6 +688,7 @@ function frame(now) {
   ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
   void dpr;
   if (game.screen === "menu") drawTitle();
+  else if (game.screen === "controls") drawControls();
   else if (game.screen === "lobby") drawLobby();
   else drawPlay();
 

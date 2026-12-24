@@ -2,7 +2,7 @@
 // run it and send snapshots to guests.
 import { MAPS, W, H } from "./maps.js";
 import { makeRagdoll, stepRagdoll, hitRagdoll, killRagdoll, packRagdoll, unpackRagdoll } from "./ragdoll.js";
-import { buildProps, solidBoxes, stepProps, pushCrates, landOnPlanks, bulletHitsProp, packProps, unpackProps } from "./props.js";
+import { buildProps, solidBoxes, planks, stepProps, pushCrates, landOnPlanks, bulletHitsProp, packProps, unpackProps } from "./props.js";
 
 export const COLORS = ["#d8452f", "#2f6fd8", "#e0b21c", "#2f9a4a"];
 export const COLOR_NAMES = ["Red", "Blue", "Yellow", "Green"];
@@ -425,7 +425,8 @@ function laserOn(hz, t) {
 
 function stepRagdolls(m, dt) {
   const rects = solidBoxes(m);
-  for (const f of m.fighters) stepRagdoll(f, rects, dt);
+  const boards = planks(m);
+  for (const f of m.fighters) stepRagdoll(f, rects, dt, boards);
 }
 
 // inputs: array indexed by slot: {l, r, u, d, fire, aim|null}

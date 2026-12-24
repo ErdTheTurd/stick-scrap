@@ -134,6 +134,37 @@ function minDist(a, b, rest) {
   b.x -= dx * diff; b.y -= dy * diff;
 }
 
+
+function distToSeg(p, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy || 0.0001;
+  let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2;
+  t = Math.max(0, Math.min(1, t));
+  const qx = a.x + dx * t, qy = a.y + dy * t;
+  return { d: Math.hypot(p.x - qx, p.y - qy), qx, qy, dx, dy };
+}
+
+// Push a limb off the torso so a corpse keeps a readable stick shape.
+function pushOffTorso(p, a, b, minD, side) {
+  const hit = distToSeg(p, a, b);
+  if (hit.d >= minD) return;
+  let nx, ny;
+  if (hit.d > 0.4) {
+    nx = (p.x - hit.qx) / hit.d;
+    ny = (p.y - hit.qy) / hit.d;
+  } else {
+    const len = Math.hypot(hit.dx, hit.dy) || 1;
+    nx = (-hit.dy / len) * side;
+    ny = (hit.dx / len) * side;
+  }
+  const push = minD - hit.d;
+  p.x += nx * push;
+  p.y += ny * push;
+  // Move the previous position too, otherwise the correction becomes launch speed.
+  p.px += nx * push;
+  p.py += ny * push;
+}
+
 function collidePoint(p, rects, radius, bounce, friction) {
   for (const r of rects) {
     if (p.x < r.x - radius || p.x > r.x + r.w + radius || p.y < r.y - radius || p.y > r.y + r.h + radius) continue;
@@ -176,7 +207,7 @@ function collidePoint(p, rects, radius, bounce, friction) {
 
 export function hitRagdoll(f, kx, ky) {
   if (!f.rag) return;
-  f.rag.loose = Math.min(1, f.rag.loose + 0.7 + Math.hypot(kx, ky) / 1200);
+  f.rag.loose = Math.min(1, f.rag.loose + 0.95 + Math.hypot(kx, ky) / 900);
   const s = 1 / 60;
   // The torso takes the hit; limbs lag behind, which is what makes the body flop.
   for (const i of [HIP, NECK, HEAD]) {
@@ -184,8 +215,8 @@ export function hitRagdoll(f, kx, ky) {
     f.rag.p[i].py -= ky * s * 0.85;
   }
   for (const i of [LEL, LH, REL, RH, LKN, LF, RKN, RF]) {
-    f.rag.p[i].px -= kx * s * 0.15;
-    f.rag.p[i].py -= ky * s * 0.1;
+    f.rag.p[i].px += kx * s * 0.7;
+    f.rag.p[i].py += ky * s * 0.45;
   }
   f.rag.p[HEAD].px -= kx * s * 0.45;
   f.rag.p[HEAD].py -= (ky - 80) * s * 0.35;
@@ -195,10 +226,10 @@ export function killRagdoll(f, kx = 0, ky = -200) {
   if (!f.rag) f.rag = makeRagdoll(f);
   f.rag.dead = true;
   const s = 1 / 60;
-  const spin = (Math.random() < 0.5 ? -1 : 1) * (280 + Math.random() * 260);
+  const spin = (Math.random() < 0.5 ? -1 : 1) * (180 + Math.random() * 160);
   f.rag.p.forEach((p, i) => {
-    p.px -= (kx * 0.7 + f.vx * 0.9) * s;
-    p.py -= (ky * 0.65 + f.vy * 0.6 - 80) * s;
+    p.px -= (kx * 0.42 + f.vx * 0.55) * s;
+    p.py -= (ky * 0.4 + f.vy * 0.4 - 40) * s;
     // Spin around the hips so the corpse tumbles instead of sliding as a stiff shape.
     const rx = p.x - f.rag.p[HIP].x;
     const ry = p.y - f.rag.p[HIP].y;
@@ -227,7 +258,102 @@ function keepBend(a, j, b, sign, minSide) {
   j.y += ny * push;
 }
 
-export function stepRagdoll(f, rects, dt) {
+
+function floorUnder(x, y, rects) {
+  let best = null;
+  for (const r of rects) {
+    if (x < r.x - 8 || x > r.x + r.w + 8) continue;
+    if (r.y < y - 18) continue;
+    if (best == null || r.y < best) best = r.y;
+  }
+  return best;
+}
+
+function nudge(p, tx, ty, k) {
+  const dx = (tx - p.x) * k;
+  const dy = (ty - p.y) * k;
+  p.x += dx; p.y += dy;
+  p.px += dx; p.py += dy;
+}
+
+// Once a corpse has landed and slowed down, ease it into a loose sprawl
+// so the head, arms, and legs stay readable instead of piling into a lump.
+function sprawlIfResting(rag, rects) {
+  const hip = rag.p[HIP];
+  // Constraint fixes change x without px, so judge rest by how far the hips moved.
+  const speed = rag.hipWas ? Math.hypot(hip.x - rag.hipWas.x, hip.y - rag.hipWas.y) : 0;
+  rag.hipWas = { x: hip.x, y: hip.y };
+  let floor = floorUnder(hip.x, hip.y, rects);
+  if (floor == null) {
+    // Hanging off a lip: use the nearest platform top beside the body.
+    let best = null, bestD = 80;
+    for (const r of rects) {
+      const dx = hip.x < r.x ? r.x - hip.x : hip.x > r.x + r.w ? hip.x - (r.x + r.w) : 0;
+      if (dx > 0 && dx < bestD && r.y > hip.y - 30) { bestD = dx; best = r.y; }
+    }
+    floor = best;
+  }
+  if (floor == null || hip.y < floor - 70) {
+    rag.rest = 0;
+    return;
+  }
+  if (speed > 2.2 && (rag.rest || 0) < 0.2) return;
+  rag.rest = Math.min(1, (rag.rest || 0) + 0.08);
+  const k = 0.28 * rag.rest;
+  const dir = rag.p[HEAD].x >= hip.x ? 1 : -1;
+  const base = floor - 8;
+  nudge(hip, hip.x, base - 6, k);
+  nudge(rag.p[NECK], hip.x + dir * 20, base - 12, k);
+  nudge(rag.p[HEAD], hip.x + dir * 34, base - 16, k);
+  nudge(rag.p[LEL], hip.x + dir * 8, base - 22, k);
+  nudge(rag.p[LH], hip.x - dir * 6, base - 28, k);
+  nudge(rag.p[REL], hip.x + dir * 26, base - 4, k);
+  nudge(rag.p[RH], hip.x + dir * 40, base - 2, k);
+  nudge(rag.p[LKN], hip.x - dir * 16, base - 10, k);
+  nudge(rag.p[LF], hip.x - dir * 30, base - 4, k);
+  nudge(rag.p[RKN], hip.x - dir * 10, base - 18, k);
+  nudge(rag.p[RF], hip.x - dir * 22, base - 22, k);
+}
+
+
+function collidePlank(pt, plank, radius) {
+  const c = Math.cos(plank.ang), s = Math.sin(plank.ang);
+  const dx = pt.x - plank.cx, dy = pt.y - plank.cy;
+  let along = dx * c + dy * s;
+  let norm = -dx * s + dy * c;
+  const halfL = plank.len / 2;
+  const halfT = 8;
+  const ca = Math.max(-halfL, Math.min(along, halfL));
+  const cn = Math.max(-halfT, Math.min(norm, halfT));
+  let ox = along - ca, oy = norm - cn;
+  const d = Math.hypot(ox, oy);
+  if (d > radius) return;
+  if (d > 0.001) {
+    const push = radius - d;
+    along += (ox / d) * push;
+    norm += (oy / d) * push;
+  } else {
+    // Inside: leave through the nearer face, preferring the top if it came from above.
+    const prevAlong = (pt.px - plank.cx) * c + (pt.py - plank.cy) * s;
+    const prevNorm = -(pt.px - plank.cx) * s + (pt.py - plank.cy) * c;
+    if (prevNorm <= -halfT + 1 || Math.abs(norm) < halfT - Math.abs(along) ) {
+      if (prevNorm < 0) norm = -halfT - radius;
+      else if (prevNorm > 0) norm = halfT + radius;
+      else norm = norm < 0 ? -halfT - radius : halfT + radius;
+    } else {
+      along = along < 0 ? -halfL - radius : halfL + radius;
+    }
+    void prevAlong;
+  }
+  pt.x = plank.cx + along * c - norm * s;
+  pt.y = plank.cy + along * s + norm * c;
+  const vx = pt.x - pt.px, vy = pt.y - pt.py;
+  // damp
+  pt.px = pt.x - vx * 0.45;
+  pt.py = pt.y - vy * 0.35;
+}
+
+export function stepRagdoll(f, rects, dt, planks = []) {
   if (!f.rag) f.rag = makeRagdoll(f);
   const rag = f.rag;
   if (rag.gone) return;
@@ -243,11 +369,11 @@ export function stepRagdoll(f, rects, dt) {
   const h = Math.min(dt, 0.033) / steps;
   for (let s = 0; s < steps; s++) {
     const dead = !f.alive || rag.dead;
-    rag.loose = Math.max(0, rag.loose - h * 1.15);
+    rag.loose = Math.max(0, rag.loose - h * 0.38);
     const pose = dead ? null : poseFor(f);
     for (let i = 0; i < N; i++) {
       const p = rag.p[i];
-      const damp = dead ? 0.996 : 0.94;
+      const damp = dead ? 0.985 : 0.965;
       let vx = (p.x - p.px) * damp;
       let vy = (p.y - p.py) * damp;
       const maxV = dead ? 28 : 22;
@@ -262,12 +388,12 @@ export function stepRagdoll(f, rects, dt) {
       const follow = 1 - rag.loose * 0.82;
       for (let i = 0; i < N; i++) {
         const p = rag.p[i];
-        let k = 0.16 * follow;
+        let k = 0.10 * follow;
         if ((f.charging || f.swing > 0) && !f.weapon) k = Math.max(k, 0.55);
         if (i === HIP) k = 0.55;
         else if (i === NECK) k = 0.38 * follow + 0.08;
-        else if (i === HEAD) k = 0.22 * follow;
-        else if (i === LF || i === RF) k = (f.grounded ? 0.28 : 0.12) * follow;
+        else if (i === HEAD) k = 0.12 * follow;
+        else if (i === LF || i === RF) k = (f.grounded ? 0.18 : 0.08) * follow;
         p.x += (pose[i][0] - p.x) * k;
         p.y += (pose[i][1] - p.y) * k;
       }
@@ -284,11 +410,32 @@ export function stepRagdoll(f, rects, dt) {
       keepBend(rag.p[HIP], rag.p[LKN], rag.p[LF], rag.bends.lkn, dead ? 5 : 1.6);
       keepBend(rag.p[HIP], rag.p[RKN], rag.p[RF], rag.bends.rkn, dead ? 5 : 1.6);
       if (dead) {
-        minDist(rag.p[LF], rag.p[HEAD], 22);
-        minDist(rag.p[RF], rag.p[HEAD], 22);
-        minDist(rag.p[LH], rag.p[HIP], 12);
-        minDist(rag.p[RH], rag.p[HIP], 12);
-        for (const p of rag.p) collidePoint(p, rects, p === rag.p[HEAD] ? 12 : 4, 0.18, 0.45);
+        // Keep arms and legs from folding shut, so a corpse stays a loose body
+        // instead of collapsing into a ball.
+        minDist(rag.p[NECK], rag.p[LH], 16);
+        minDist(rag.p[NECK], rag.p[RH], 16);
+        minDist(rag.p[HIP], rag.p[LF], 17);
+        minDist(rag.p[HIP], rag.p[RF], 17);
+        minDist(rag.p[LF], rag.p[RF], 10);
+        minDist(rag.p[LH], rag.p[RH], 10);
+        minDist(rag.p[LF], rag.p[HEAD], 26);
+        minDist(rag.p[RF], rag.p[HEAD], 26);
+        minDist(rag.p[LH], rag.p[HIP], 14);
+        minDist(rag.p[RH], rag.p[HIP], 14);
+        pushOffTorso(rag.p[LH], rag.p[HIP], rag.p[NECK], 16, 1);
+        pushOffTorso(rag.p[RH], rag.p[HIP], rag.p[NECK], 16, -1);
+        pushOffTorso(rag.p[LEL], rag.p[HIP], rag.p[NECK], 10, 1);
+        pushOffTorso(rag.p[REL], rag.p[HIP], rag.p[NECK], 10, -1);
+        pushOffTorso(rag.p[LF], rag.p[HIP], rag.p[NECK], 18, 1);
+        pushOffTorso(rag.p[RF], rag.p[HIP], rag.p[NECK], 18, -1);
+        pushOffTorso(rag.p[LKN], rag.p[HIP], rag.p[NECK], 11, 1);
+        pushOffTorso(rag.p[RKN], rag.p[HIP], rag.p[NECK], 11, -1);
+        // Don't let the head fold down onto the hips.
+        minDist(rag.p[HEAD], rag.p[HIP], 34);
+        for (const p of rag.p) {
+          collidePoint(p, rects, p === rag.p[HEAD] ? 12 : 4, 0.18, 0.45);
+          for (const plank of planks) collidePlank(p, plank, p === rag.p[HEAD] ? 12 : 5);
+        }
       } else if (f.grounded) {
         for (const i of [LF, RF]) {
           const p = rag.p[i];
@@ -299,6 +446,7 @@ export function stepRagdoll(f, rects, dt) {
         }
       }
     }
+    if (dead) sprawlIfResting(rag, rects);
   }
   if (!f.alive && rag.p[HIP].y > H + 200) rag.gone = true;
   void W;

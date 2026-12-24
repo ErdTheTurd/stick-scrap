@@ -1,0 +1,49 @@
+# Stick Scrap
+
+A browser stick-figure platform brawler. Grab whatever weapon drops, knock everyone else off the platforms, and be the last stick standing. First to 5 rounds wins the match.
+
+Play: https://erdtheturd.github.io/stick-scrap/
+
+## Modes
+
+- **Play vs Computer**: you against two computer sticks.
+- **2 Players, One Keyboard**: Player 1 and Player 2 on the same keyboard.
+- **Create Online Room / Join Online Room**: share a 4-letter room code. Up to 4 players. The host can let computers fill empty spots.
+
+## Controls
+
+**Player 1 (and solo / online)**
+
+- A / D move, W jump. Press W again in the air for a double jump.
+- Mouse aims (solo and online). In the 2-player keyboard mode, shots go the way you face; hold W without moving to aim up.
+- F, Space, or click to shoot, or punch if you have no weapon.
+- Walk over a dropped weapon to pick it up.
+
+**Player 2 (same keyboard)**
+
+- Left / Right move, Up jump (twice for a double jump).
+- / , Enter, or Right Shift to shoot or punch.
+- Shots go the way you face; hold Up without moving to aim up.
+
+**Other**
+
+- Esc returns to the menu or leaves a room.
+- M mutes sound.
+
+After 40 seconds in a round, water rises from the bottom so rounds can't stall.
+
+## Run locally
+
+```bash
+python3 -m http.server 8765
+```
+
+Open `http://127.0.0.1:8765/`. No build step. `.nojekyll` keeps `vendor/` served as-is.
+
+## Online
+
+Rooms use Supabase Realtime channels named `stick-scrap:` plus the room code, on the erd-games-multiplayer project. The host runs the match and sends snapshots; guests send their inputs. No game tables.
+
+## Credits
+
+- @supabase/supabase-js, MIT. See `vendor/supabase.LICENSE`.

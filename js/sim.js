@@ -1,0 +1,580 @@
+// Stick Scrap simulation. Plain data in, plain data out, so the host can
+// run it and send snapshots to guests.
+import { MAPS, W, H } from "./maps.js";
+
+export const COLORS = ["#d8452f", "#2f6fd8", "#e0b21c", "#2f9a4a"];
+export const COLOR_NAMES = ["Red", "Blue", "Yellow", "Green"];
+export const WINS_NEEDED = 5;
+
+export const WEAPONS = {
+  pistol: { name: "Pistol", ammo: 12, rate: 0.22, speed: 1250, dmg: 16, spread: 0.02, pellets: 1, kick: 260, recoil: 60 },
+  shotgun: { name: "Shotgun", ammo: 6, rate: 0.7, speed: 1050, dmg: 11, spread: 0.22, pellets: 6, kick: 520, recoil: 420 },
+  uzi: { name: "Uzi", ammo: 30, rate: 0.075, speed: 1150, dmg: 7, spread: 0.09, pellets: 1, kick: 120, recoil: 40 },
+  rifle: { name: "Rifle", ammo: 5, rate: 0.9, speed: 2200, dmg: 48, spread: 0, pellets: 1, kick: 700, recoil: 520 },
+  sword: { name: "Sword", ammo: 8, rate: 0.38, melee: true, dmg: 30, kick: 620 },
+  hammer: { name: "Hammer", ammo: 5, rate: 0.75, melee: true, dmg: 42, kick: 1100 },
+};
+const DROP_POOL = ["pistol", "pistol", "shotgun", "shotgun", "uzi", "uzi", "rifle", "sword", "sword", "hammer"];
+
+const GRAV = 2100;
+const RUN = 330;
+const ACCEL = 3200;
+const JUMP = -790;
+const PW = 26; // body width
+const PH = 62; // body height
+
+function mulberry(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function createMatch(players, seed = (Math.random() * 1e9) | 0) {
+  const m = {
+    seed,
+    rng: mulberry(seed),
+    players: players.map((p, i) => ({
+      slot: i,
+      name: p.name || COLOR_NAMES[i],
+      kind: p.kind, // "human" | "cpu"
+      wins: 0,
+    })),
+    round: 0,
+    phase: "intro",
+    phaseT: 0,
+    mapIndex: -1,
+    winner: null,
+    matchWinner: null,
+    events: [],
+    time: 0,
+  };
+  startRound(m);
+  return m;
+}
+
+function startRound(m) {
+  m.round += 1;
+  let next = Math.floor(m.rng() * MAPS.length);
+  if (next === m.mapIndex) next = (next + 1) % MAPS.length;
+  m.mapIndex = next;
+  const map = MAPS[next];
+  const order = map.spawns.map((_, i) => i);
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(m.rng() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  m.fighters = m.players.map((p, i) => {
+    const s = map.spawns[order[i] % map.spawns.length];
+    return {
+      slot: i,
+      x: s.x,
+      y: s.y,
+      vx: 0,
+      vy: 0,
+      face: s.x < W / 2 ? 1 : -1,
+      aim: s.x < W / 2 ? 0 : Math.PI,
+      hp: 100,
+      alive: true,
+      grounded: false,
+      weapon: null,
+      ammo: 0,
+      cool: 0,
+      swing: 0,
+      hurt: 0,
+      walk: 0,
+      dropT: 0,
+      jumps: 0,
+      jumpHeld: false,
+      punchSide: 1,
+      deaths: 0,
+    };
+  });
+  m.barrels = map.barrels.map((b, i) => ({ id: i, x: b.x, y: b.y, alive: true }));
+  m.bullets = [];
+  m.drops = [];
+  m.parts = [];
+  m.dropTimer = 1.4;
+  m.fightT = 0;
+  m.phase = "intro";
+  m.phaseT = 2.0;
+  m.winner = null;
+  m.events.push({ t: "round", map: map.name });
+}
+
+export function mapOf(m) {
+  return MAPS[m.mapIndex];
+}
+
+function solidRects(m) {
+  return mapOf(m).platforms;
+}
+
+function overlap(ax, ay, aw, ah, b) {
+  return ax < b.x + b.w && ax + aw > b.x && ay < b.y + b.h && ay + ah > b.y;
+}
+
+// Move a box with collision against solid platforms. Returns hit flags.
+function moveBox(m, o, w, h, dt) {
+  const rects = solidRects(m);
+  const res = { ground: false, wall: false, ceil: false };
+  o.x += o.vx * dt;
+  for (const r of rects) {
+    if (overlap(o.x - w / 2, o.y - h, w, h, r)) {
+      if (o.vx > 0) o.x = r.x - w / 2;
+      else if (o.vx < 0) o.x = r.x + r.w + w / 2;
+      o.vx = 0;
+      res.wall = true;
+    }
+  }
+  const prevBottom = o.y;
+  o.y += o.vy * dt;
+  for (const r of rects) {
+    if (overlap(o.x - w / 2, o.y - h, w, h, r)) {
+      if (o.vy > 0) {
+        o.y = r.y;
+        res.ground = true;
+      } else if (o.vy < 0) {
+        o.y = r.y + r.h + h;
+        res.ceil = true;
+      }
+      o.vy = 0;
+    }
+  }
+  void prevBottom;
+  return res;
+}
+
+function burst(m, x, y, color, n, speed = 260) {
+  for (let i = 0; i < n; i++) {
+    const a = m.rng() * Math.PI * 2;
+    const s = speed * (0.3 + m.rng());
+    m.parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 80, life: 0.35 + m.rng() * 0.4, color, size: 2 + m.rng() * 3 });
+  }
+}
+
+function kill(m, f, killer) {
+  if (!f.alive) return;
+  f.alive = false;
+  f.hp = 0;
+  burst(m, f.x, f.y - 30, COLORS[f.slot], 22, 380);
+  m.events.push({ t: "die", slot: f.slot, killer });
+  if (f.weapon) {
+    m.drops.push({ x: f.x, y: f.y - 30, vx: (m.rng() - 0.5) * 200, vy: -250, weapon: f.weapon, ammo: f.ammo, grounded: false, life: 14 });
+    f.weapon = null;
+  }
+}
+
+function damage(m, f, amount, kx, ky, from) {
+  if (!f.alive) return;
+  f.hp -= amount;
+  f.hurt = 0.18;
+  f.vx += kx;
+  f.vy += ky;
+  burst(m, f.x, f.y - 34, COLORS[f.slot], 5, 180);
+  if (f.hp <= 0) kill(m, f, from);
+  else m.events.push({ t: "hit", slot: f.slot });
+}
+
+function shoot(m, f, input) {
+  const w = f.weapon ? WEAPONS[f.weapon] : null;
+  if (f.cool > 0) return;
+  if (!w) {
+    // Punch
+    f.cool = 0.3;
+    f.swing = 0.16;
+    f.punchSide *= -1;
+    m.events.push({ t: "swing" });
+    const dir = Math.cos(f.aim) >= 0 ? 1 : -1;
+    for (const o of m.fighters) {
+      if (o === f || !o.alive) continue;
+      const dx = o.x - f.x;
+      const dy = o.y - 30 - (f.y - 36);
+      if (Math.abs(dx) < 62 && Math.abs(dy) < 50 && Math.sign(dx || dir) === dir) {
+        damage(m, o, 9, dir * 380, -180, f.slot);
+      }
+    }
+    hitBarrelsMelee(m, f, dir, 6);
+    return;
+  }
+  if (w.melee) {
+    f.cool = w.rate;
+    f.swing = 0.2;
+    f.ammo -= 1;
+    m.events.push({ t: "swing" });
+    const reach = f.weapon === "hammer" ? 84 : 78;
+    const dir = Math.cos(f.aim) >= 0 ? 1 : -1;
+    for (const o of m.fighters) {
+      if (o === f || !o.alive) continue;
+      const dx = o.x - f.x;
+      const dy = o.y - 30 - (f.y - 34);
+      if (Math.abs(dx) < reach && Math.abs(dy) < 60 && Math.sign(dx || dir) === dir) {
+        damage(m, o, w.dmg, dir * w.kick, -w.kick * 0.45, f.slot);
+      }
+    }
+    hitBarrelsMelee(m, f, dir, 40);
+    if (f.ammo <= 0) f.weapon = null;
+    return;
+  }
+  f.cool = w.rate;
+  f.ammo -= 1;
+  const hx = f.x + Math.cos(f.aim) * 34;
+  const hy = f.y - 38 + Math.sin(f.aim) * 34;
+  for (let i = 0; i < w.pellets; i++) {
+    const a = f.aim + (m.rng() - 0.5) * 2 * w.spread;
+    m.bullets.push({
+      x: hx,
+      y: hy,
+      vx: Math.cos(a) * w.speed,
+      vy: Math.sin(a) * w.speed,
+      dmg: w.dmg,
+      kick: w.kick,
+      owner: f.slot,
+      life: 1.6,
+    });
+  }
+  f.vx -= Math.cos(f.aim) * w.recoil * 0.5;
+  f.vy -= Math.sin(f.aim) * w.recoil * 0.25;
+  m.events.push({ t: "shot", weapon: f.weapon, x: hx, y: hy });
+  if (f.ammo <= 0) {
+    m.events.push({ t: "empty", x: f.x, y: f.y });
+    f.weapon = null;
+  }
+  void input;
+}
+
+function hitBarrelsMelee(m, f, dir, dmg) {
+  for (const b of m.barrels) {
+    if (!b.alive) continue;
+    const dx = b.x - f.x;
+    if (Math.abs(dx) < 70 && Math.abs(b.y - 20 - (f.y - 30)) < 60 && Math.sign(dx || dir) === dir) {
+      explode(m, b, f.slot);
+      void dmg;
+    }
+  }
+}
+
+function explode(m, b, from) {
+  if (!b.alive) return;
+  b.alive = false;
+  burst(m, b.x, b.y - 20, "#e8742a", 30, 520);
+  burst(m, b.x, b.y - 20, "#2a2622", 14, 300);
+  m.events.push({ t: "boom", x: b.x, y: b.y });
+  for (const o of m.fighters) {
+    if (!o.alive) continue;
+    const dx = o.x - b.x;
+    const dy = o.y - 30 - (b.y - 20);
+    const d = Math.hypot(dx, dy);
+    if (d < 150) {
+      const k = 1 - d / 170;
+      damage(m, o, 70 * k + 10, (dx / (d || 1)) * 900 * k, (dy / (d || 1)) * 700 * k - 300, from);
+    }
+  }
+  for (const o of m.barrels) {
+    if (o.alive && Math.hypot(o.x - b.x, o.y - b.y) < 130) explode(m, o, from);
+  }
+}
+
+function tryPickup(m, f) {
+  for (const d of m.drops) {
+    if (d.taken || d.noPickup > 0) continue;
+    if (Math.abs(d.x - f.x) < 40 && Math.abs(d.y - (f.y - 30)) < 50) {
+      if (f.weapon) {
+        // swap: drop current weapon
+        m.drops.push({ x: f.x, y: f.y - 40, vx: -f.face * 160, vy: -260, weapon: f.weapon, ammo: f.ammo, grounded: false, life: 12, noPickup: 0.4 });
+      }
+      f.weapon = d.weapon;
+      f.ammo = d.ammo;
+      d.taken = true;
+      m.events.push({ t: "pickup", slot: f.slot });
+      break;
+    }
+  }
+}
+
+function spawnDrop(m) {
+  const map = mapOf(m);
+  const p = map.platforms[Math.floor(m.rng() * map.platforms.length)];
+  const weapon = DROP_POOL[Math.floor(m.rng() * DROP_POOL.length)];
+  m.drops.push({
+    x: p.x + 30 + m.rng() * Math.max(10, p.w - 60),
+    y: -30,
+    vx: 0,
+    vy: 0,
+    weapon,
+    ammo: WEAPONS[weapon].ammo,
+    grounded: false,
+    life: 16,
+  });
+}
+
+function laserOn(hz, t) {
+  return ((t + hz.phase) % hz.period) < hz.on;
+}
+
+// inputs: array indexed by slot: {l, r, u, d, fire, aim|null}
+export function step(m, inputs, dt) {
+  m.time += dt;
+  m.events = m.events.filter((e) => e.fresh === undefined);
+  for (const e of m.events) e.fresh = false;
+
+  for (const p of m.parts) {
+    p.life -= dt;
+    p.vy += 900 * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+  }
+  m.parts = m.parts.filter((p) => p.life > 0);
+
+  if (m.phase === "intro") {
+    m.phaseT -= dt;
+    if (m.phaseT <= 0) {
+      m.phase = "fight";
+      m.events.push({ t: "fight" });
+    }
+    return;
+  }
+  if (m.phase === "over") {
+    m.phaseT -= dt;
+    if (m.phaseT <= 0) startRound(m);
+    return;
+  }
+  if (m.phase === "done") return;
+
+  const map = mapOf(m);
+  m.fightT = (m.fightT || 0) + dt;
+
+  m.dropTimer -= dt;
+  if (m.dropTimer <= 0) {
+    spawnDrop(m);
+    m.dropTimer = 2.6 + m.rng() * 2.2;
+  }
+
+  m.fighters.forEach((f, i) => {
+    if (!f.alive) return;
+    const inp = inputs[i] || {};
+    f.cool = Math.max(0, f.cool - dt);
+    f.swing = Math.max(0, f.swing - dt);
+    f.hurt = Math.max(0, f.hurt - dt);
+    f.dropT = Math.max(0, f.dropT - dt);
+
+    const move = (inp.r ? 1 : 0) - (inp.l ? 1 : 0);
+    if (move !== 0) {
+      f.vx += move * ACCEL * dt;
+      f.vx = Math.max(-RUN, Math.min(RUN, f.vx));
+      f.face = move;
+      f.walk += dt * 12;
+    } else {
+      const fr = (f.grounded ? 2600 : 700) * dt;
+      if (Math.abs(f.vx) <= fr) f.vx = 0;
+      else f.vx -= Math.sign(f.vx) * fr;
+    }
+
+    if (typeof inp.aim === "number") f.aim = inp.aim;
+    else if (move !== 0) f.aim = move > 0 ? 0 : Math.PI;
+    if (typeof inp.aim !== "number" && inp.u && move === 0) f.aim = -Math.PI / 2;
+
+    if (inp.d && f.grounded) {
+      // Drop through nothing; crouch is unused, so down is a fast fall in air.
+    }
+    if (inp.u && !f.jumpHeld) {
+      if (f.grounded) {
+        f.vy = JUMP;
+        f.grounded = false;
+        f.jumps = 1;
+        m.events.push({ t: "jump" });
+      } else if (f.jumps < 2) {
+        f.vy = JUMP * 0.88;
+        f.jumps = 2;
+        burst(m, f.x, f.y, "#8a7f6a", 5, 120);
+        m.events.push({ t: "jump" });
+      }
+    }
+    f.jumpHeld = !!inp.u;
+
+    f.vy += GRAV * dt;
+    if (f.vy > 1400) f.vy = 1400;
+    const res = moveBox(m, f, PW, PH, dt);
+    f.grounded = res.ground;
+    if (f.grounded) f.jumps = 0;
+
+    if (inp.fire) shoot(m, f, inp);
+    tryPickup(m, f);
+
+    // Hazards
+    for (const hz of map.hazards) {
+      if (hz.type === "spikes" && overlap(f.x - PW / 2, f.y - PH, PW, PH, hz)) kill(m, f, -1);
+      if (hz.type === "laser" && laserOn(hz, m.time) && overlap(f.x - PW / 2, f.y - PH, PW, PH, hz)) kill(m, f, -1);
+    }
+    if (f.y > H + 80 || f.x < -80 || f.x > W + 80) kill(m, f, -1);
+  });
+
+  // Bullets
+  for (const b of m.bullets) {
+    b.life -= dt;
+    const steps = 3;
+    for (let s = 0; s < steps && b.life > 0; s++) {
+      b.x += (b.vx * dt) / steps;
+      b.y += (b.vy * dt) / steps;
+      let dead = false;
+      for (const r of map.platforms) {
+        if (b.x > r.x && b.x < r.x + r.w && b.y > r.y && b.y < r.y + r.h) {
+          dead = true;
+          burst(m, b.x, b.y, "#5b5146", 3, 120);
+          break;
+        }
+      }
+      if (!dead) {
+        for (const o of m.fighters) {
+          if (!o.alive || o.slot === b.owner) continue;
+          if (Math.abs(b.x - o.x) < PW / 2 + 4 && b.y > o.y - PH - 4 && b.y < o.y + 2) {
+            const sp = Math.hypot(b.vx, b.vy) || 1;
+            damage(m, o, b.dmg, (b.vx / sp) * b.kick, (b.vy / sp) * b.kick * 0.5 - 80, b.owner);
+            dead = true;
+            break;
+          }
+        }
+      }
+      if (!dead) {
+        for (const br of m.barrels) {
+          if (br.alive && Math.abs(b.x - br.x) < 16 && b.y > br.y - 38 && b.y < br.y) {
+            explode(m, br, b.owner);
+            dead = true;
+            break;
+          }
+        }
+      }
+      if (dead || b.x < -20 || b.x > W + 20 || b.y > H + 20 || b.y < -20) {
+        b.life = 0;
+        break;
+      }
+    }
+  }
+  m.bullets = m.bullets.filter((b) => b.life > 0);
+
+  // Weapon drops
+  for (const d of m.drops) {
+    d.life -= dt;
+    if (d.noPickup) d.noPickup -= dt;
+    if (!d.grounded) {
+      d.vy += GRAV * 0.7 * dt;
+      const box = { x: d.x, y: d.y + 8, vx: d.vx, vy: d.vy };
+      const res = moveBox(m, box, 26, 16, dt);
+      d.x = box.x;
+      d.y = box.y - 8;
+      d.vx = box.vx * 0.98;
+      d.vy = box.vy;
+      if (res.ground) {
+        d.grounded = true;
+        d.vx = 0;
+      }
+    }
+    if (d.y > H + 60) d.life = 0;
+  }
+  m.drops = m.drops.filter((d) => !d.taken && d.life > 0);
+
+  // Sudden death: after 40 seconds the arena floods from the bottom.
+  if (m.fightT > 40) {
+    const floodTop = H - (m.fightT - 40) * 22;
+    for (const f of m.fighters) if (f.alive && f.y - 10 > floodTop) kill(m, f, -1);
+  }
+
+  const alive = m.fighters.filter((f) => f.alive);
+  if (alive.length <= 1 && m.fighters.length > 1) {
+    m.phase = "over";
+    m.phaseT = 2.6;
+    if (alive.length === 1) {
+      m.winner = alive[0].slot;
+      m.players[m.winner].wins += 1;
+      m.events.push({ t: "win", slot: m.winner });
+      if (m.players[m.winner].wins >= WINS_NEEDED) {
+        m.phase = "done";
+        m.matchWinner = m.winner;
+      }
+    } else {
+      m.winner = null;
+      m.events.push({ t: "draw" });
+    }
+  }
+}
+
+export function rematch(m) {
+  for (const p of m.players) p.wins = 0;
+  m.matchWinner = null;
+  m.round = 0;
+  startRound(m);
+}
+
+function r1(n) {
+  return Math.round(n * 10) / 10;
+}
+function r2(n) {
+  return Math.round(n * 100) / 100;
+}
+
+export function snapshot(m) {
+  return {
+    mi: m.mapIndex,
+    rd: m.round,
+    ph: m.phase,
+    pt: r2(m.phaseT),
+    tm: r2(m.time),
+    ft: r2(m.fightT || 0),
+    wn: m.winner,
+    mw: m.matchWinner,
+    sc: m.players.map((p) => p.wins),
+    kd: m.players.map((p) => [p.name, p.kind]),
+    f: m.fighters.map((f) => [r1(f.x), r1(f.y), r1(f.vx), r1(f.vy), f.face, r2(f.aim), Math.max(0, Math.round(f.hp)), f.alive ? 1 : 0, f.weapon || 0, f.ammo, r2(f.swing), r2(f.hurt), r2(f.walk), f.grounded ? 1 : 0, f.punchSide]),
+    b: m.bullets.map((b) => [r1(b.x), r1(b.y), Math.round(b.vx), Math.round(b.vy)]),
+    d: m.drops.map((d) => [r1(d.x), r1(d.y), d.weapon, r2(d.life)]),
+    br: m.barrels.map((b) => (b.alive ? 1 : 0)),
+    ev: m.events.filter((e) => e.fresh === false).map((e) => ({ ...e })),
+  };
+}
+
+export function fromSnapshot(s, prev) {
+  const m = prev || { parts: [] };
+  m.mapIndex = s.mi;
+  m.round = s.rd;
+  m.phase = s.ph;
+  m.phaseT = s.pt;
+  m.time = s.tm;
+  m.fightT = s.ft || 0;
+  m.winner = s.wn;
+  m.matchWinner = s.mw;
+  m.players = s.kd.map((k, i) => ({ slot: i, name: k[0], kind: k[1], wins: s.sc[i] }));
+  m.fighters = s.f.map((a, i) => ({
+    slot: i, x: a[0], y: a[1], vx: a[2], vy: a[3], face: a[4], aim: a[5], hp: a[6], alive: !!a[7],
+    weapon: a[8] || null, ammo: a[9], swing: a[10], hurt: a[11], walk: a[12], grounded: !!a[13], punchSide: a[14],
+  }));
+  m.bullets = s.b.map((a) => ({ x: a[0], y: a[1], vx: a[2], vy: a[3] }));
+  m.drops = s.d.map((a) => ({ x: a[0], y: a[1], weapon: a[2], life: a[3] }));
+  const map = MAPS[s.mi];
+  m.barrels = map.barrels.map((b, i) => ({ id: i, x: b.x, y: b.y, alive: !!s.br[i] }));
+  m.parts = m.parts || [];
+  return m;
+}
+
+export function tickParts(m, dt) {
+  for (const p of m.parts) {
+    p.life -= dt;
+    p.vy += 900 * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+  }
+  m.parts = m.parts.filter((p) => p.life > 0);
+}
+
+export function spawnPartsFor(m, ev) {
+  if (!m.parts) m.parts = [];
+  if (!m.rng) m.rng = mulberry(7);
+  if (ev.t === "die") burst(m, m.fighters[ev.slot]?.x ?? 0, (m.fighters[ev.slot]?.y ?? 0) - 30, COLORS[ev.slot], 18, 380);
+  if (ev.t === "boom") {
+    burst(m, ev.x, ev.y - 20, "#e8742a", 30, 520);
+    burst(m, ev.x, ev.y - 20, "#2a2622", 14, 300);
+  }
+}

@@ -1,0 +1,600 @@
+import { W, H } from "./maps.js";
+import { createMatch, step, snapshot, fromSnapshot, tickParts, spawnPartsFor, rematch, COLORS, COLOR_NAMES } from "./sim.js";
+import { cpuInput } from "./cpu.js";
+import { drawMatch, drawStick, paper, INK } from "./render.js";
+import { joinRoom, makeCode, cleanCode } from "./net.js";
+
+const canvas = document.getElementById("view");
+const ctx = canvas.getContext("2d");
+canvas.tabIndex = 0;
+
+function fitCanvas() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
+}
+window.addEventListener("resize", fitCanvas);
+fitCanvas();
+
+// ---------- input ----------
+const keys = new Set();
+const pressed = new Set();
+let typed = "";
+window.addEventListener("keydown", (e) => {
+  if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "Slash"].includes(e.code)) e.preventDefault();
+  if (!keys.has(e.code)) pressed.add(e.code);
+  keys.add(e.code);
+  if (e.key.length === 1) typed += e.key;
+  if (e.code === "Backspace") typed += "\b";
+  sound.unlock();
+});
+window.addEventListener("keyup", (e) => keys.delete(e.code));
+window.addEventListener("blur", () => keys.clear());
+
+const mouse = { x: W / 2, y: H / 2, down: false, clicked: false };
+function toGame(e) {
+  const r = canvas.getBoundingClientRect();
+  return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
+}
+canvas.addEventListener("mousemove", (e) => Object.assign(mouse, toGame(e)));
+canvas.addEventListener("mousedown", (e) => {
+  Object.assign(mouse, toGame(e));
+  if (e.button === 0) {
+    mouse.down = true;
+    mouse.clicked = true;
+  }
+  sound.unlock();
+  canvas.focus();
+});
+window.addEventListener("mouseup", () => (mouse.down = false));
+
+function wasPressed(...codes) {
+  return codes.some((c) => pressed.has(c));
+}
+
+// ---------- sound ----------
+const sound = {
+  ac: null,
+  on: true,
+  unlock() {
+    if (!this.ac) {
+      try {
+        this.ac = new (window.AudioContext || window.webkitAudioContext)();
+      } catch {}
+    }
+    if (this.ac && this.ac.state === "suspended") this.ac.resume();
+  },
+  tone(freq, dur, type = "square", vol = 0.06, slide = 0) {
+    if (!this.on || !this.ac) return;
+    const t = this.ac.currentTime;
+    const o = this.ac.createOscillator();
+    const g = this.ac.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), t + dur);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(this.ac.destination);
+    o.start(t);
+    o.stop(t + dur);
+  },
+  noise(dur, vol = 0.12) {
+    if (!this.on || !this.ac) return;
+    const n = Math.floor(this.ac.sampleRate * dur);
+    const buf = this.ac.createBuffer(1, n, this.ac.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+    const src = this.ac.createBufferSource();
+    const g = this.ac.createGain();
+    g.gain.value = vol;
+    src.buffer = buf;
+    src.connect(g).connect(this.ac.destination);
+    src.start();
+  },
+  event(ev) {
+    if (ev.t === "shot") {
+      if (ev.weapon === "shotgun") this.noise(0.18, 0.16);
+      else if (ev.weapon === "rifle") this.tone(180, 0.16, "sawtooth", 0.08, -120);
+      else this.tone(520, 0.07, "square", 0.05, -300);
+    } else if (ev.t === "swing") this.tone(300, 0.06, "triangle", 0.05, 200);
+    else if (ev.t === "hit") this.tone(140, 0.08, "square", 0.06, -60);
+    else if (ev.t === "die") this.tone(220, 0.3, "sawtooth", 0.07, -170);
+    else if (ev.t === "boom") this.noise(0.45, 0.25);
+    else if (ev.t === "pickup") this.tone(660, 0.08, "triangle", 0.06, 300);
+    else if (ev.t === "jump") this.tone(380, 0.05, "sine", 0.03, 120);
+    else if (ev.t === "fight") this.tone(880, 0.18, "square", 0.06);
+    else if (ev.t === "win") this.tone(520, 0.35, "triangle", 0.08, 400);
+  },
+};
+
+// ---------- state ----------
+const game = {
+  screen: "menu", // menu | lobby | play
+  mode: null, // solo | local | host | guest
+  menuIndex: 0,
+  match: null,
+  cpuMem: {},
+  labels: [],
+  net: null,
+  code: "",
+  joinCode: "",
+  joining: false,
+  roster: [],
+  slotOf: new Map(),
+  mySlot: 0,
+  guestMatch: null,
+  lastSnap: 0,
+  guestInputs: new Map(),
+  notice: "",
+  noticeT: 0,
+  fillCpu: true,
+  lobbySel: 0,
+};
+
+const MENU = [
+  { id: "solo", label: "Play vs Computer" },
+  { id: "local", label: "2 Players, One Keyboard" },
+  { id: "create", label: "Create Online Room" },
+  { id: "join", label: "Join Online Room" },
+];
+
+function notice(text, t = 3) {
+  game.notice = text;
+  game.noticeT = t;
+}
+
+function localPlayers(mode) {
+  if (mode === "solo") return [{ kind: "human", name: "You" }, { kind: "cpu", name: "Computer" }, { kind: "cpu", name: "Computer 2" }];
+  return [{ kind: "human", name: "Player 1" }, { kind: "human", name: "Player 2" }];
+}
+
+function startLocal(mode) {
+  game.mode = mode;
+  game.screen = "play";
+  game.match = createMatch(localPlayers(mode));
+  game.cpuMem = {};
+  game.labels = mode === "solo" ? ["P1", "", ""] : ["P1", "P2"];
+}
+
+function leaveAll() {
+  if (game.net) game.net.leave();
+  game.net = null;
+  game.screen = "menu";
+  game.mode = null;
+  game.match = null;
+  game.guestMatch = null;
+  game.joining = false;
+  game.joinCode = "";
+}
+
+async function createOnline() {
+  game.code = makeCode();
+  game.mode = "host";
+  game.screen = "lobby";
+  game.roster = [];
+  try {
+    const net = joinRoom({
+      code: game.code,
+      role: "host",
+      name: "Host",
+      onMessage: hostMessage,
+      onRoster: (list) => (game.roster = list.filter((r) => r.role === "host" || r.role === "guest")),
+    });
+    game.net = net;
+    await net.ready;
+  } catch (err) {
+    leaveAll();
+    notice("Could not connect online. Try again.");
+  }
+}
+
+async function joinOnline(code) {
+  game.code = code;
+  game.mode = "guest";
+  game.screen = "lobby";
+  game.roster = [];
+  try {
+    const net = joinRoom({
+      code,
+      role: "guest",
+      name: "Guest",
+      onMessage: guestMessage,
+      onRoster: (list) => {
+        game.roster = list;
+        if (game.screen !== "menu" && game.mode === "guest" && !list.some((r) => r.role === "host") && list.length) {
+          // host may not have announced yet; checked later by timeout
+        }
+      },
+    });
+    game.net = net;
+    await net.ready;
+    net.send({ type: "hello" });
+  } catch (err) {
+    leaveAll();
+    notice("Could not connect online. Try again.");
+  }
+}
+
+function hostSlots() {
+  // Host is slot 0, guests in join order.
+  const guests = game.roster.filter((r) => r.role === "guest").slice(0, 3);
+  const map = new Map();
+  if (game.net) map.set(game.net.id, 0);
+  guests.forEach((g, i) => map.set(g.id, i + 1));
+  return map;
+}
+
+function hostMessage(msg) {
+  if (game.mode !== "host") return;
+  if (msg.type === "input" && game.screen === "play") {
+    const slot = hostSlots().get(msg.from);
+    if (slot) game.guestInputs.set(slot, msg.inp);
+  }
+}
+
+function guestMessage(msg) {
+  if (game.mode !== "guest") return;
+  if (msg.type === "start") {
+    game.screen = "play";
+    game.mySlot = msg.slots[game.net.id] ?? 1;
+  } else if (msg.type === "snap" && msg.s) {
+    const prevPhase = game.guestMatch?.phase;
+    game.guestMatch = fromSnapshot(msg.s, game.guestMatch);
+    game.lastSnap = performance.now();
+    for (const ev of msg.s.ev || []) {
+      sound.event(ev);
+      spawnPartsFor(game.guestMatch, ev);
+    }
+    if (msg.s.ph === "done" && prevPhase !== "done") game.guestMatch.phase = "done";
+  } else if (msg.type === "lobby") {
+    game.screen = "lobby";
+  } else if (msg.type === "bye") {
+    leaveAll();
+    notice("The host left the room.");
+  } else if (msg.type === "full") {
+    leaveAll();
+    notice("That room is full.");
+  }
+}
+
+function startOnlineMatch() {
+  const slots = hostSlots();
+  const guests = [...slots.values()].filter((s) => s > 0).length;
+  const players = [{ kind: "human", name: "Host" }];
+  for (let i = 0; i < guests; i++) players.push({ kind: "human", name: `Player ${i + 2}` });
+  if (game.fillCpu) while (players.length < 4 && players.length < 3) players.push({ kind: "cpu", name: "Computer" });
+  if (players.length < 2) players.push({ kind: "cpu", name: "Computer" });
+  game.match = createMatch(players);
+  game.cpuMem = {};
+  game.slotOf = slots;
+  game.guestInputs.clear();
+  game.screen = "play";
+  const slotsObj = {};
+  for (const [id, s] of slots) slotsObj[id] = s;
+  game.net.send({ type: "start", slots: slotsObj });
+}
+
+// ---------- per-frame input readers ----------
+function mouseAim(f) {
+  return Math.atan2(mouse.y - (f.y - 38), mouse.x - f.x);
+}
+
+function p1Input(f, useMouse) {
+  return {
+    l: keys.has("KeyA"),
+    r: keys.has("KeyD"),
+    u: keys.has("KeyW"),
+    d: keys.has("KeyS"),
+    fire: keys.has("KeyF") || keys.has("Space") || (useMouse && mouse.down),
+    aim: useMouse && f ? mouseAim(f) : null,
+  };
+}
+
+function p2Input() {
+  return {
+    l: keys.has("ArrowLeft"),
+    r: keys.has("ArrowRight"),
+    u: keys.has("ArrowUp"),
+    d: keys.has("ArrowDown"),
+    fire: keys.has("Slash") || keys.has("Period") || keys.has("Enter") || keys.has("ShiftRight"),
+    aim: null,
+  };
+}
+
+function onlineSelfInput(f) {
+  // Online players can use either layout, plus the mouse to aim.
+  const a = p1Input(f, true);
+  const b = p2Input();
+  return {
+    l: a.l || b.l,
+    r: a.r || b.r,
+    u: a.u || b.u,
+    d: a.d || b.d,
+    fire: a.fire || b.fire,
+    aim: f && f.alive ? a.aim : null,
+  };
+}
+
+// ---------- menus ----------
+function drawTitle() {
+  paper(ctx, "#efe6d2");
+  ctx.textAlign = "center";
+  ctx.fillStyle = INK;
+  ctx.font = "bold 96px 'Courier New', monospace";
+  ctx.fillText("STICK SCRAP", W / 2, 170);
+  ctx.font = "24px 'Courier New', monospace";
+  ctx.fillText("Grab a gun. Knock everyone off the platforms.", W / 2, 215);
+
+  // decorative fighters
+  const demo = [
+    { slot: 0, x: 250, y: 600, vx: 0, vy: 0, face: 1, aim: -0.2, grounded: true, walk: 0, weapon: "shotgun", swing: 0, hurt: 0 },
+    { slot: 1, x: 1030, y: 600, vx: 0, vy: 0, face: -1, aim: Math.PI + 0.2, grounded: true, walk: 0, weapon: "sword", swing: 0, hurt: 0 },
+  ];
+  ctx.fillStyle = "#d9c9a6";
+  ctx.fillRect(150, 600, 980, 22);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(150, 600, 980, 22);
+  demo.forEach((f) => drawStick(ctx, f));
+
+  MENU.forEach((item, i) => {
+    const y = 290 + i * 62;
+    const sel = i === game.menuIndex;
+    ctx.font = sel ? "bold 34px 'Courier New', monospace" : "30px 'Courier New', monospace";
+    ctx.fillStyle = sel ? "#b5432c" : INK;
+    const label = item.id === "join" && game.joining ? `Join Online Room: ${game.joinCode}_` : item.label;
+    ctx.fillText((sel ? "> " : "") + label + (sel ? " <" : ""), W / 2, y);
+  });
+  ctx.font = "18px 'Courier New', monospace";
+  ctx.fillStyle = "#5b5146";
+  ctx.fillText("W/S or arrows to choose, Enter to pick.   M mutes sound.", W / 2, 665);
+  drawNotice();
+}
+
+function drawNotice() {
+  if (game.noticeT > 0 && game.notice) {
+    ctx.font = "bold 22px 'Courier New', monospace";
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#b5432c";
+    ctx.fillText(game.notice, W / 2, 40);
+  }
+}
+
+function drawLobby() {
+  paper(ctx, "#efe6d2");
+  ctx.textAlign = "center";
+  ctx.fillStyle = INK;
+  ctx.font = "bold 60px 'Courier New', monospace";
+  ctx.fillText(game.mode === "host" ? "YOUR ROOM" : "JOINED ROOM", W / 2, 130);
+  ctx.font = "bold 110px 'Courier New', monospace";
+  ctx.fillStyle = "#b5432c";
+  ctx.fillText(game.code, W / 2, 260);
+  ctx.fillStyle = INK;
+  ctx.font = "24px 'Courier New', monospace";
+  ctx.fillText("Share this code with your friends.", W / 2, 300);
+
+  const guests = game.roster.filter((r) => r.role === "guest");
+  const hasHost = game.roster.some((r) => r.role === "host") || game.mode === "host";
+  const count = (hasHost ? 1 : 0) + guests.length;
+  ctx.font = "28px 'Courier New', monospace";
+  ctx.fillText(`${count} player${count === 1 ? "" : "s"} in the room (up to 4)`, W / 2, 370);
+  for (let i = 0; i < 4; i++) {
+    const x = W / 2 - 150 + i * 100;
+    ctx.fillStyle = i < count ? COLORS[i] : "rgba(31,27,23,0.12)";
+    ctx.beginPath();
+    ctx.arc(x, 420, 22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = INK;
+  ctx.font = "26px 'Courier New', monospace";
+  if (game.mode === "host") {
+    ctx.fillText(`Computers fill empty spots: ${game.fillCpu ? "ON" : "OFF"}   (C to change)`, W / 2, 510);
+    ctx.fillText("Press Enter to start", W / 2, 555);
+  } else {
+    ctx.fillText(hasHost ? "Waiting for the host to start..." : "Looking for the room...", W / 2, 530);
+  }
+  ctx.font = "20px 'Courier New', monospace";
+  ctx.fillStyle = "#5b5146";
+  ctx.fillText("Move with WASD or the arrow keys. Aim with the mouse. Click, F, or Space to shoot.", W / 2, 620);
+  ctx.fillText("Esc leaves the room.", W / 2, 655);
+  drawNotice();
+}
+
+function updateMenu(dt) {
+  if (game.joining) {
+    for (const ch of typed.toUpperCase()) {
+      if (ch === "\b") game.joinCode = game.joinCode.slice(0, -1);
+      else if (/[A-Z0-9]/.test(ch) && game.joinCode.length < 4) game.joinCode += ch;
+    }
+    if (wasPressed("Escape")) game.joining = false;
+    else if (wasPressed("Enter") && game.joinCode.length === 4) {
+      const code = cleanCode(game.joinCode);
+      game.joining = false;
+      joinOnline(code);
+    }
+    return;
+  }
+  if (wasPressed("KeyW", "ArrowUp")) game.menuIndex = (game.menuIndex + MENU.length - 1) % MENU.length;
+  if (wasPressed("KeyS", "ArrowDown")) game.menuIndex = (game.menuIndex + 1) % MENU.length;
+  // mouse hover / click
+  MENU.forEach((_, i) => {
+    const y = 290 + i * 62;
+    if (Math.abs(mouse.y - (y - 10)) < 26) {
+      if (mouse.clicked) game.menuIndex = i;
+    }
+  });
+  const clickPick = mouse.clicked && MENU.some((_, i) => Math.abs(mouse.y - (290 + i * 62 - 10)) < 26);
+  if (wasPressed("Enter", "Space") || clickPick) {
+    const id = MENU[game.menuIndex].id;
+    if (id === "solo") startLocal("solo");
+    if (id === "local") startLocal("local");
+    if (id === "create") createOnline();
+    if (id === "join") {
+      game.joining = true;
+      game.joinCode = "";
+    }
+  }
+  void dt;
+}
+
+function updateLobby() {
+  if (wasPressed("Escape")) {
+    leaveAll();
+    return;
+  }
+  if (game.mode === "host") {
+    if (wasPressed("KeyC")) game.fillCpu = !game.fillCpu;
+    if (wasPressed("Enter")) startOnlineMatch();
+  } else if (game.mode === "guest") {
+    const hasHost = game.roster.some((r) => r.role === "host");
+    game.lobbyWait = (game.lobbyWait || 0) + 1;
+    if (!hasHost && game.lobbyWait > 60 * 6) {
+      game.lobbyWait = 0;
+      leaveAll();
+      notice("No room with that code.");
+    }
+    if (hasHost) game.lobbyWait = 0;
+  }
+}
+
+// ---------- play ----------
+let sendTimer = 0;
+let snapTimer = 0;
+
+function updatePlay(dt) {
+  if (wasPressed("Escape")) {
+    if (game.mode === "host" && game.net) game.net.send({ type: "lobby" });
+    if (game.mode === "host" || game.mode === "guest") leaveAll();
+    else {
+      game.screen = "menu";
+      game.match = null;
+    }
+    return;
+  }
+
+  if (game.mode === "guest") {
+    const m = game.guestMatch;
+    tickParts(m || { parts: [] }, dt);
+    const f = m?.fighters?.[game.mySlot];
+    sendTimer += dt;
+    if (sendTimer >= 1 / 30 && game.net) {
+      sendTimer = 0;
+      game.net.send({ type: "input", inp: onlineSelfInput(f) });
+    }
+    if (m && m.phase === "done" && wasPressed("Enter")) {
+      // host decides rematch
+    }
+    return;
+  }
+
+  const m = game.match;
+  if (!m) return;
+  const inputs = [];
+  m.fighters.forEach((f, i) => {
+    const p = m.players[i];
+    if (p.kind === "cpu") inputs[i] = cpuInput(m, i, game.cpuMem);
+    else if (game.mode === "solo") inputs[i] = p1Input(f, true);
+    else if (game.mode === "local") inputs[i] = i === 0 ? p1Input(f, false) : p2Input();
+    else if (game.mode === "host") inputs[i] = i === 0 ? onlineSelfInput(f) : game.guestInputs.get(i) || {};
+  });
+
+  // Drop inputs from guests that left: handled by roster check below.
+  if (game.mode === "host") {
+    const slots = hostSlots();
+    for (const [slot, inp] of game.guestInputs) {
+      if (![...slots.values()].includes(slot)) game.guestInputs.delete(slot);
+      void inp;
+    }
+    for (let i = 1; i < m.players.length; i++) {
+      if (m.players[i].kind === "human" && ![...slots.values()].includes(i)) m.players[i].kind = "cpu";
+    }
+  }
+
+  if (m.phase === "done" && wasPressed("Enter", "KeyR")) rematch(m);
+
+  const steps = 1;
+  for (let s = 0; s < steps; s++) step(m, inputs, dt / steps);
+  for (const ev of m.events) sound.event(ev);
+
+  if (game.mode === "host" && game.net) {
+    snapTimer += dt;
+    if (snapTimer >= 1 / 25) {
+      snapTimer = 0;
+      game.net.send({ type: "snap", s: snapshot(m) });
+    }
+  }
+}
+
+function drawPlay() {
+  const m = game.mode === "guest" ? game.guestMatch : game.match;
+  if (!m) {
+    paper(ctx, "#efe6d2");
+    ctx.fillStyle = INK;
+    ctx.font = "30px 'Courier New', monospace";
+    ctx.textAlign = "center";
+    ctx.fillText("Waiting for the match...", W / 2, H / 2);
+    return;
+  }
+  const view = {};
+  if (m.phase === "done") {
+    if (game.mode === "guest") view.doneHint = "Waiting for the host. Esc leaves.";
+    else view.doneHint = "Press Enter for a rematch, Esc for the menu";
+  }
+  if (game.mode === "guest" && performance.now() - game.lastSnap > 4000) view.banner = "Connection lost?";
+  const labels = m.fighters.map((_, i) => {
+    if (game.mode === "local") return `P${i + 1}`;
+    if (game.mode === "solo") return i === 0 ? "YOU" : "";
+    const mine = game.mode === "guest" ? game.mySlot : 0;
+    return i === mine ? "YOU" : "";
+  });
+  view.labels = labels;
+  drawMatch(ctx, m, view);
+
+  ctx.save();
+  ctx.font = "16px 'Courier New', monospace";
+  ctx.fillStyle = "#5b5146";
+  ctx.textAlign = "center";
+  let hint = "";
+  if (game.mode === "local") hint = "P1: A D move, W jump, F shoot     P2: arrows move, Up jump, / or Enter shoot";
+  else if (game.mode === "solo") hint = "A D move, W jump (twice for a double jump), mouse aims, click or F shoots";
+  else hint = "WASD or arrows to move, mouse aims, click or F shoots";
+  ctx.fillText(hint + "     Esc: menu", W / 2, H - 12);
+  ctx.restore();
+}
+
+// ---------- loop ----------
+let last = performance.now();
+function frame(now) {
+  let dt = (now - last) / 1000;
+  last = now;
+  if (dt > 0.05) dt = 0.05;
+  typed = typed;
+  if (wasPressed("KeyM") && game.screen !== "menu") sound.on = !sound.on;
+  if (game.screen === "menu" && !game.joining && wasPressed("KeyM")) sound.on = !sound.on;
+  game.noticeT -= dt;
+
+  if (game.screen === "menu") updateMenu(dt);
+  else if (game.screen === "lobby") updateLobby();
+  else if (game.screen === "play") updatePlay(dt);
+
+  const dpr = canvas.width / W;
+  ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+  void dpr;
+  if (game.screen === "menu") drawTitle();
+  else if (game.screen === "lobby") drawLobby();
+  else drawPlay();
+
+  pressed.clear();
+  typed = "";
+  mouse.clicked = false;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// Debug hook for testing.
+window.__stick = game;

@@ -51,7 +51,39 @@ export function poseFor(f) {
   const sx = neck[0], sy = neck[1] + 2;
   let le, lh, re, rh;
   const melee = !f.weapon || f.weapon === "sword" || f.weapon === "hammer";
-  if (f.swing > 0 && melee) {
+  const unarmed = !f.weapon;
+  if (unarmed && (f.charging || (f.swing > 0 && f.punchKind != null))) {
+    const kind = f.charging ? (f.charge < 0.2 ? 0 : f.charge < 0.45 ? 1 : f.charge < 0.75 ? 2 : 3) : f.punchKind;
+    const striking = !f.charging && f.swing > 0;
+    // Default arms hang, then the charged body part winds back and strikes forward.
+    lh = [sx + dir * 8, sy + 16]; le = [sx + dir * 2, sy + 9];
+    rh = [sx - dir * 10, sy + 18]; re = [sx - dir * 6, sy + 10];
+    if (kind === 0) {
+      if (striking) { head[0] += dir * 26; head[1] += 4; neck[0] += dir * 14; }
+      else { head[0] -= dir * 14; head[1] -= 2; neck[0] -= dir * 6; }
+    } else if (kind === 1) {
+      if (striking) { lh = [sx + dir * 38, sy - 2]; le = [sx + dir * 20, sy + 1]; }
+      else { lh = [sx - dir * 20, sy + 2]; le = [sx - dir * 12, sy - 2]; }
+    } else if (kind === 2) {
+      if (striking) {
+        hip[0] += dir * 16; neck[0] += dir * 24; head[0] += dir * 22;
+        lh = [sx + dir * 10, sy + 16]; rh = [sx + dir * 6, sy + 18];
+        le = [sx + dir * 4, sy + 10]; re = [sx + dir * 2, sy + 11];
+      } else {
+        neck[0] -= dir * 14; head[0] -= dir * 16; hip[0] -= dir * 6;
+        lh = [sx - dir * 8, sy + 16]; rh = [sx - dir * 14, sy + 16];
+      }
+    } else {
+      if (striking) {
+        rk = [x + dir * 22, y - 22]; rf = [x + dir * 46, y - 24];
+        lk = [x - dir * 8, y - 12]; lf = [x - dir * 12, y];
+        neck[0] -= dir * 6;
+      } else {
+        rk = [x - dir * 10, y - 28]; rf = [x - dir * 24, y - 22];
+        lk = [x + dir * 4, y - 12]; lf = [x + dir * 2, y];
+      }
+    }
+  } else if (f.swing > 0 && melee) {
     const t = 1 - Math.min(1, f.swing / 0.2);
     const a = -1.6 + t * 2.4;
     const hx = sx + Math.cos(a) * 24 * dir;
@@ -123,115 +155,151 @@ function collidePoint(p, rects, radius, bounce, friction) {
         p.py = p.y + (vy - vn * ny) * (1 - friction) - vn * ny * bounce;
       }
     } else {
-      // center inside: push out the nearest face
-      const left = p.x - r.x, right = r.x + r.w - p.x, top = p.y - r.y, bottom = r.y + r.h - p.y;
-      const m = Math.min(left, right, top, bottom);
-      if (m === top) p.y = r.y - radius;
-      else if (m === left) p.x = r.x - radius;
-      else if (m === right) p.x = r.x + r.w + radius;
-      else p.y = r.y + r.h + radius;
+      // Inside the platform: leave through the face the point came from, so a corpse
+      // resting on top cannot sink through and get pushed out the bottom.
+      if (p.py <= r.y + 1) p.y = r.y - radius;
+      else if (p.py >= r.y + r.h - 1) p.y = r.y + r.h + radius;
+      else if (p.px <= r.x + 1) p.x = r.x - radius;
+      else if (p.px >= r.x + r.w - 1) p.x = r.x + r.w + radius;
+      else {
+        const left = p.x - r.x, right = r.x + r.w - p.x, top = p.y - r.y, bottom = r.y + r.h - p.y;
+        const m = Math.min(left, right, top, bottom);
+        if (m === top) p.y = r.y - radius;
+        else if (m === left) p.x = r.x - radius;
+        else if (m === right) p.x = r.x + r.w + radius;
+        else p.y = r.y + r.h + radius;
+      }
+      p.py = p.y;
     }
   }
 }
 
 export function hitRagdoll(f, kx, ky) {
   if (!f.rag) return;
-  f.rag.loose = Math.min(1, f.rag.loose + 0.45 + Math.hypot(kx, ky) / 1400);
+  f.rag.loose = Math.min(1, f.rag.loose + 0.7 + Math.hypot(kx, ky) / 1200);
   const s = 1 / 60;
-  for (const p of f.rag.p) {
-    p.px -= kx * s * (0.6 + Math.random() * 0.3);
-    p.py -= ky * s * (0.6 + Math.random() * 0.3);
+  // The torso takes the hit; limbs lag behind, which is what makes the body flop.
+  for (const i of [HIP, NECK, HEAD]) {
+    f.rag.p[i].px -= kx * s * 0.85;
+    f.rag.p[i].py -= ky * s * 0.85;
   }
-  // whip the head and arms extra so hits look floppy
-  for (const i of [HEAD, LH, RH]) {
-    f.rag.p[i].px -= kx * s * 0.6;
-    f.rag.p[i].py -= (ky - 120) * s * 0.6;
+  for (const i of [LEL, LH, REL, RH, LKN, LF, RKN, RF]) {
+    f.rag.p[i].px -= kx * s * 0.15;
+    f.rag.p[i].py -= ky * s * 0.1;
   }
+  f.rag.p[HEAD].px -= kx * s * 0.45;
+  f.rag.p[HEAD].py -= (ky - 80) * s * 0.35;
 }
 
 export function killRagdoll(f, kx = 0, ky = -200) {
   if (!f.rag) f.rag = makeRagdoll(f);
   f.rag.dead = true;
   const s = 1 / 60;
-  const spin = (Math.random() - 0.5) * 500;
+  const spin = (Math.random() < 0.5 ? -1 : 1) * (280 + Math.random() * 260);
   f.rag.p.forEach((p, i) => {
-    p.px -= (kx * 0.55 + f.vx * 0.8) * s;
-    p.py -= (ky * 0.55 + f.vy * 0.5 - 150) * s;
-    if (i === HEAD || i === LH || i === RH) p.px -= spin * s;
-    if (i === LF || i === RF) p.px += spin * s;
+    p.px -= (kx * 0.7 + f.vx * 0.9) * s;
+    p.py -= (ky * 0.65 + f.vy * 0.6 - 80) * s;
+    // Spin around the hips so the corpse tumbles instead of sliding as a stiff shape.
+    const rx = p.x - f.rag.p[HIP].x;
+    const ry = p.y - f.rag.p[HIP].y;
+    p.px += ry * spin * s * 0.012;
+    p.py -= rx * spin * s * 0.012;
+    if (i === HEAD) p.py -= 40 * s;
   });
+}
+
+function bendSide(a, j, b) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const cross = dx * (j.y - a.y) - dy * (j.x - a.x);
+  return cross >= 0 ? 1 : -1;
+}
+
+// Keep a knee or elbow bent toward its natural side, and not folded flat.
+function keepBend(a, j, b, sign, minSide) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const len = Math.hypot(dx, dy) || 0.0001;
+  const cross = dx * (j.y - a.y) - dy * (j.x - a.x);
+  const side = cross / len;
+  if (side * sign >= minSide) return;
+  const nx = -dy / len, ny = dx / len;
+  const push = (minSide - side * sign) * sign;
+  j.x += nx * push;
+  j.y += ny * push;
 }
 
 export function stepRagdoll(f, rects, dt) {
   if (!f.rag) f.rag = makeRagdoll(f);
   const rag = f.rag;
   if (rag.gone) return;
-  const steps = 2;
-  const h = dt / steps;
+  if (!rag.bends) {
+    rag.bends = {
+      lel: bendSide(rag.p[NECK], rag.p[LEL], rag.p[LH]) || 1,
+      rel: bendSide(rag.p[NECK], rag.p[REL], rag.p[RH]) || 1,
+      lkn: bendSide(rag.p[HIP], rag.p[LKN], rag.p[LF]) || 1,
+      rkn: bendSide(rag.p[HIP], rag.p[RKN], rag.p[RF]) || 1,
+    };
+  }
+  const steps = 3;
+  const h = Math.min(dt, 0.033) / steps;
   for (let s = 0; s < steps; s++) {
     const dead = !f.alive || rag.dead;
-    rag.loose = Math.max(0, rag.loose - h * 1.6);
+    rag.loose = Math.max(0, rag.loose - h * 1.15);
     const pose = dead ? null : poseFor(f);
     for (let i = 0; i < N; i++) {
       const p = rag.p[i];
-      let vx = (p.x - p.px) * (dead ? 0.992 : 0.86);
-      let vy = (p.y - p.py) * (dead ? 0.992 : 0.86);
-      const maxV = 40;
+      const damp = dead ? 0.996 : 0.94;
+      let vx = (p.x - p.px) * damp;
+      let vy = (p.y - p.py) * damp;
+      const maxV = dead ? 28 : 22;
       vx = Math.max(-maxV, Math.min(maxV, vx));
       vy = Math.max(-maxV, Math.min(maxV, vy));
       p.px = p.x; p.py = p.y;
       p.x += vx;
-      p.y += vy + G * h * h * (dead ? 1 : 0.55);
+      p.y += vy + G * h * h * (dead ? 1 : 0.35);
     }
     if (!dead) {
-      // Pull toward the animated pose. Loose bodies (just hit) follow weakly and flop.
-      const base = 0.32 * (1 - rag.loose * 0.85);
-      const limb = 0.2 * (1 - rag.loose * 0.9);
+      // Limbs follow loosely so running and hits swing them; the torso stays with the body.
+      const follow = 1 - rag.loose * 0.82;
       for (let i = 0; i < N; i++) {
         const p = rag.p[i];
-        let k = i === HIP || i === NECK ? base * 1.5 : i === HEAD ? base : limb;
-        if (i === LF || i === RF) k = limb * (f.grounded ? 1.3 : 0.7);
+        let k = 0.16 * follow;
+        if ((f.charging || f.swing > 0) && !f.weapon) k = Math.max(k, 0.55);
+        if (i === HIP) k = 0.55;
+        else if (i === NECK) k = 0.38 * follow + 0.08;
+        else if (i === HEAD) k = 0.22 * follow;
+        else if (i === LF || i === RF) k = (f.grounded ? 0.28 : 0.12) * follow;
         p.x += (pose[i][0] - p.x) * k;
         p.y += (pose[i][1] - p.y) * k;
       }
-      // Anchor the hips to the body so the figure never drifts from its collision box.
       const hip = rag.p[HIP];
-      hip.x += (pose[HIP][0] - hip.x) * 0.6;
-      hip.y += (pose[HIP][1] - hip.y) * 0.6;
+      hip.x += (pose[HIP][0] - hip.x) * 0.72;
+      hip.y += (pose[HIP][1] - hip.y) * 0.72;
     }
-    for (let it = 0; it < 6; it++) {
-      for (const [a, b, rest] of BONES) solveBone(rag.p[a], rag.p[b], rest);
-      // keep head from sinking into the torso
-      minDist(rag.p[HEAD], rag.p[HIP], 30);
+    for (let it = 0; it < 8; it++) {
+      for (const [a, b, rest] of BONES) solveBone(rag.p[a], rag.p[b], rest, a === HIP && b === NECK ? 1 : 0.92);
+      minDist(rag.p[HEAD], rag.p[HIP], 32);
+      minDist(rag.p[LH], rag.p[RH], 6);
+      keepBend(rag.p[NECK], rag.p[LEL], rag.p[LH], rag.bends.lel, dead ? 4 : 1.2);
+      keepBend(rag.p[NECK], rag.p[REL], rag.p[RH], rag.bends.rel, dead ? 4 : 1.2);
+      keepBend(rag.p[HIP], rag.p[LKN], rag.p[LF], rag.bends.lkn, dead ? 5 : 1.6);
+      keepBend(rag.p[HIP], rag.p[RKN], rag.p[RF], rag.bends.rkn, dead ? 5 : 1.6);
       if (dead) {
-        // corpses sprawl instead of balling up: limbs stay out away from the torso
-        minDist(rag.p[LF], rag.p[NECK], 30);
-        minDist(rag.p[RF], rag.p[NECK], 30);
-        minDist(rag.p[LF], rag.p[HEAD], 26);
-        minDist(rag.p[RF], rag.p[HEAD], 26);
-        minDist(rag.p[LH], rag.p[HIP], 18);
-        minDist(rag.p[RH], rag.p[HIP], 18);
-        minDist(rag.p[LF], rag.p[RF], 10);
-        minDist(rag.p[LH], rag.p[RH], 8);
-      }
-      if (dead) {
-        for (const p of rag.p) collidePoint(p, rects, p === rag.p[HEAD] ? 11 : 3.5, 0.25, 0.35);
+        minDist(rag.p[LF], rag.p[HEAD], 22);
+        minDist(rag.p[RF], rag.p[HEAD], 22);
+        minDist(rag.p[LH], rag.p[HIP], 12);
+        minDist(rag.p[RH], rag.p[HIP], 12);
+        for (const p of rag.p) collidePoint(p, rects, p === rag.p[HEAD] ? 12 : 4, 0.18, 0.45);
       } else if (f.grounded) {
-        // feet don't sink through the floor
-        for (const i of [LF, RF, LKN, RKN]) {
+        for (const i of [LF, RF]) {
           const p = rag.p[i];
           if (p.y > f.y - 1) {
             p.y = f.y - 1;
-            p.py = p.y + (p.py - p.y) * 0.3;
+            p.py = p.y + (p.py - p.y) * 0.45;
           }
         }
       }
     }
-    if (dead) {
-      for (const p of rag.p) collidePoint(p, rects, p === rag.p[HEAD] ? 11 : 3.5, 0.2, 0.4);
-    }
   }
-  // Drop corpses that fell out of the world.
   if (!f.alive && rag.p[HIP].y > H + 200) rag.gone = true;
   void W;
 }

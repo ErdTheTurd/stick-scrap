@@ -97,6 +97,10 @@ function freshFighter(i, s) {
     jumps: 0,
     jumpHeld: false,
     punchSide: 1,
+    charge: 0,
+    charging: false,
+    punchKind: 1,
+    fireHeld: false,
     deaths: 0,
     rag: null,
     stand: null,
@@ -255,25 +259,49 @@ function damage(m, f, amount, kx, ky, from) {
   else m.events.push({ t: "hit", slot: f.slot });
 }
 
+
+export function punchStage(charge) {
+  if (charge < 0.2) return 0; // head
+  if (charge < 0.45) return 1; // hand
+  if (charge < 0.75) return 2; // belly
+  return 3; // legs
+}
+
+const PUNCHES = [
+  { dmg: 8, reach: 52, high: -52, low: -28, kx: 300, ky: -220, swing: 0.16 },
+  { dmg: 11, reach: 64, high: -46, low: -16, kx: 420, ky: -160, swing: 0.18 },
+  { dmg: 15, reach: 70, high: -36, low: -6, kx: 560, ky: -120, swing: 0.22 },
+  { dmg: 18, reach: 82, high: -24, low: 6, kx: 700, ky: -80, swing: 0.26 },
+];
+
+function releasePunch(m, f, charge) {
+  if (f.cool > 0) return;
+  const kind = punchStage(charge || 0);
+  const spec = PUNCHES[kind];
+  f.punchKind = kind;
+  f.cool = 0.28;
+  f.swing = spec.swing;
+  f.punchSide *= -1;
+  m.events.push({ t: "swing" });
+  const dir = Math.cos(f.aim) >= 0 ? 1 : -1;
+  // A little lunge in the punch direction, stronger for the lower strikes.
+  f.vx += dir * (40 + kind * 35);
+  for (const o of m.fighters) {
+    if (o === f || !o.alive) continue;
+    const dx = o.x - f.x;
+    const dy = (o.y - 32) - f.y;
+    if (Math.abs(dx) < spec.reach && dy < spec.low + 28 && dy > spec.high - 28 && Math.sign(dx || dir) === dir) {
+      damage(m, o, spec.dmg, dir * spec.kx, spec.ky, f.slot);
+    }
+  }
+  hitBarrelsMelee(m, f, dir, 6 + kind * 4);
+}
+
 function shoot(m, f, input) {
   const w = f.weapon ? WEAPONS[f.weapon] : null;
   if (f.cool > 0) return;
   if (!w) {
-    // Punch
-    f.cool = 0.3;
-    f.swing = 0.16;
-    f.punchSide *= -1;
-    m.events.push({ t: "swing" });
-    const dir = Math.cos(f.aim) >= 0 ? 1 : -1;
-    for (const o of m.fighters) {
-      if (o === f || !o.alive) continue;
-      const dx = o.x - f.x;
-      const dy = o.y - 30 - (f.y - 36);
-      if (Math.abs(dx) < 62 && Math.abs(dy) < 50 && Math.sign(dx || dir) === dir) {
-        damage(m, o, 9, dir * 380, -180, f.slot);
-      }
-    }
-    hitBarrelsMelee(m, f, dir, 6);
+    releasePunch(m, f, 0);
     return;
   }
   if (w.melee) {
@@ -520,7 +548,21 @@ export function step(m, inputs, dt) {
     }
     if (f.grounded) f.jumps = 0;
 
-    if (inp.fire) shoot(m, f, inp);
+    if (!f.weapon) {
+      if (inp.fire) {
+        f.charging = true;
+        f.charge = Math.min(1.4, (f.charge || 0) + dt);
+      } else if (f.charging || f.fireHeld) {
+        releasePunch(m, f, f.charge || 0);
+        f.charging = false;
+        f.charge = 0;
+      }
+    } else {
+      f.charging = false;
+      f.charge = 0;
+      if (inp.fire) shoot(m, f, inp);
+    }
+    f.fireHeld = !!inp.fire;
     tryPickup(m, f);
 
     // Hazards
@@ -668,7 +710,7 @@ export function snapshot(m) {
     mw: m.matchWinner,
     sc: m.players.map((p) => p.wins),
     kd: m.players.map((p) => [p.name, p.kind]),
-    f: m.fighters.map((f) => [r1(f.x), r1(f.y), r1(f.vx), r1(f.vy), f.face, r2(f.aim), Math.max(0, Math.round(f.hp)), f.alive ? 1 : 0, f.weapon || 0, f.ammo, r2(f.swing), r2(f.hurt), r2(f.walk), f.grounded ? 1 : 0, f.punchSide, packRagdoll(f)]),
+    f: m.fighters.map((f) => [r1(f.x), r1(f.y), r1(f.vx), r1(f.vy), f.face, r2(f.aim), Math.max(0, Math.round(f.hp)), f.alive ? 1 : 0, f.weapon || 0, f.ammo, r2(f.swing), r2(f.hurt), r2(f.walk), f.grounded ? 1 : 0, f.punchSide, packRagdoll(f), r2(f.charge || 0), f.charging ? 1 : 0, f.punchKind ?? 1]),
     b: m.bullets.map((b) => [r1(b.x), r1(b.y), Math.round(b.vx), Math.round(b.vy)]),
     d: m.drops.map((d) => [r1(d.x), r1(d.y), d.weapon, r2(d.life)]),
     br: m.barrels.map((b) => (b.alive ? 1 : 0)),
@@ -695,6 +737,7 @@ export function fromSnapshot(s, prev) {
   m.fighters = s.f.map((a, i) => ({
     slot: i, x: a[0], y: a[1], vx: a[2], vy: a[3], face: a[4], aim: a[5], hp: a[6], alive: !!a[7],
     weapon: a[8] || null, ammo: a[9], swing: a[10], hurt: a[11], walk: a[12], grounded: !!a[13], punchSide: a[14],
+    charge: a[16] || 0, charging: !!a[17], punchKind: a[18] ?? 1,
   }));
   m.fighters.forEach((f, i) => unpackRagdoll(f, s.f[i][15]));
   m.bullets = s.b.map((a) => ({ x: a[0], y: a[1], vx: a[2], vy: a[3] }));

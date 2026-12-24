@@ -2,16 +2,17 @@
 // run it and send snapshots to guests.
 import { MAPS, W, H } from "./maps.js";
 import { makeRagdoll, stepRagdoll, hitRagdoll, killRagdoll, packRagdoll, unpackRagdoll } from "./ragdoll.js";
+import { buildProps, solidBoxes, stepProps, pushCrates, landOnPlanks, bulletHitsProp, packProps, unpackProps } from "./props.js";
 
 export const COLORS = ["#d8452f", "#2f6fd8", "#e0b21c", "#2f9a4a"];
 export const COLOR_NAMES = ["Red", "Blue", "Yellow", "Green"];
 export const WINS_NEEDED = 5;
 
 export const WEAPONS = {
-  pistol: { name: "Pistol", ammo: 12, rate: 0.22, speed: 1250, dmg: 16, spread: 0.02, pellets: 1, kick: 260, recoil: 60 },
-  shotgun: { name: "Shotgun", ammo: 6, rate: 0.7, speed: 1050, dmg: 11, spread: 0.22, pellets: 6, kick: 520, recoil: 420 },
-  uzi: { name: "Uzi", ammo: 30, rate: 0.075, speed: 1150, dmg: 7, spread: 0.09, pellets: 1, kick: 120, recoil: 40 },
-  rifle: { name: "Rifle", ammo: 5, rate: 0.9, speed: 2200, dmg: 48, spread: 0, pellets: 1, kick: 700, recoil: 520 },
+  pistol: { name: "Pistol", ammo: 12, rate: 0.22, speed: 1250, dmg: 16, spread: 0.02, pellets: 1, kick: 260, recoil: 170 },
+  shotgun: { name: "Shotgun", ammo: 6, rate: 0.7, speed: 1050, dmg: 11, spread: 0.22, pellets: 6, kick: 520, recoil: 560 },
+  uzi: { name: "Uzi", ammo: 30, rate: 0.075, speed: 1150, dmg: 7, spread: 0.09, pellets: 1, kick: 120, recoil: 110 },
+  rifle: { name: "Rifle", ammo: 5, rate: 0.9, speed: 2200, dmg: 48, spread: 0, pellets: 1, kick: 700, recoil: 720 },
   sword: { name: "Sword", ammo: 8, rate: 0.38, melee: true, dmg: 30, kick: 620 },
   hammer: { name: "Hammer", ammo: 5, rate: 0.75, melee: true, dmg: 42, kick: 1100 },
 };
@@ -50,6 +51,7 @@ export function createMatch(players, seed = (Math.random() * 1e9) | 0) {
     phaseT: 0,
     mapIndex: -1,
     winner: null,
+    crown: null,
     matchWinner: null,
     events: [],
     time: 0,
@@ -58,62 +60,129 @@ export function createMatch(players, seed = (Math.random() * 1e9) | 0) {
   return m;
 }
 
-function startRound(m) {
-  m.round += 1;
+function pickMap(m) {
   let next = Math.floor(m.rng() * MAPS.length);
   if (next === m.mapIndex) next = (next + 1) % MAPS.length;
-  m.mapIndex = next;
-  const map = MAPS[next];
+  return next;
+}
+
+function spawnOrder(m, map) {
   const order = map.spawns.map((_, i) => i);
   for (let i = order.length - 1; i > 0; i--) {
     const j = Math.floor(m.rng() * (i + 1));
     [order[i], order[j]] = [order[j], order[i]];
   }
-  m.fighters = m.players.map((p, i) => {
-    const s = map.spawns[order[i] % map.spawns.length];
-    return {
-      slot: i,
-      x: s.x,
-      y: s.y,
-      vx: 0,
-      vy: 0,
-      face: s.x < W / 2 ? 1 : -1,
-      aim: s.x < W / 2 ? 0 : Math.PI,
-      hp: 100,
-      alive: true,
-      grounded: false,
-      weapon: null,
-      ammo: 0,
-      cool: 0,
-      swing: 0,
-      hurt: 0,
-      walk: 0,
-      dropT: 0,
-      jumps: 0,
-      jumpHeld: false,
-      punchSide: 1,
-      deaths: 0,
-      rag: null,
-    };
-  });
-  m.barrels = map.barrels.map((b, i) => ({ id: i, x: b.x, y: b.y, alive: true }));
+  return order;
+}
+
+function freshFighter(i, s) {
+  return {
+    slot: i,
+    x: s.x,
+    y: s.y,
+    vx: 0,
+    vy: 0,
+    face: s.x < W / 2 ? 1 : -1,
+    aim: s.x < W / 2 ? 0 : Math.PI,
+    hp: 100,
+    alive: true,
+    grounded: false,
+    weapon: null,
+    ammo: 0,
+    cool: 0,
+    swing: 0,
+    hurt: 0,
+    walk: 0,
+    dropT: 0,
+    jumps: 0,
+    jumpHeld: false,
+    punchSide: 1,
+    deaths: 0,
+    rag: null,
+    stand: null,
+  };
+}
+
+function loadMap(m, index) {
+  m.mapIndex = index;
+  m.map = MAPS[index];
+  m.props = buildProps(m.map);
+  m.barrels = m.map.barrels.map((b, i) => ({ id: i, x: b.x, y: b.y, alive: true }));
   m.bullets = [];
   m.drops = [];
-  m.parts = [];
   m.dropTimer = 1.4;
   m.fightT = 0;
+}
+
+function startRound(m) {
+  m.round += 1;
+  loadMap(m, pickMap(m));
+  const map = m.map;
+  const order = spawnOrder(m, map);
+  m.fighters = m.players.map((p, i) => freshFighter(i, map.spawns[order[i] % map.spawns.length]));
+  m.targets = null;
+  m.parts = [];
   m.phase = "intro";
   m.phaseT = 2.0;
   m.winner = null;
+  m.prevMap = null;
   m.events.push({ t: "round", map: map.name });
 }
 
+// After the winner is shown, the old arena slides away and everyone, revived,
+// is carried to their spot on the next arena instead of teleporting.
+function beginTravel(m) {
+  m.prevMap = m.mapIndex;
+  m.prevProps = m.props;
+  m.prevBarrels = m.barrels;
+  const next = pickMap(m);
+  loadMap(m, next);
+  const order = spawnOrder(m, m.map);
+  m.travelFrom = m.fighters.map((f) => ({ x: f.x, y: f.y }));
+  m.targets = m.players.map((p, i) => {
+    const s = m.map.spawns[order[i] % m.map.spawns.length];
+    return { x: s.x, y: s.y };
+  });
+  m.fighters.forEach((f, i) => {
+    const t = m.targets[i];
+    f.alive = true;
+    f.hp = 100;
+    f.vx = 0;
+    f.vy = 0;
+    f.weapon = null;
+    f.ammo = 0;
+    f.rag = null;
+    f.grounded = false;
+    f.face = t.x < W / 2 ? 1 : -1;
+    f.aim = t.x < W / 2 ? 0 : Math.PI;
+  });
+  m.phase = "travel";
+  m.phaseT = 2.6;
+  m.travelDur = 2.6;
+}
+
+function finishTravel(m) {
+  m.fighters.forEach((f, i) => {
+    const t = m.targets[i];
+    Object.assign(f, freshFighter(i, t));
+  });
+  m.round += 1;
+  m.targets = null;
+  m.prevMap = null;
+  m.prevProps = null;
+  m.parts = [];
+  m.phase = "intro";
+  m.phaseT = 1.6;
+  m.winner = null;
+  m.events.push({ t: "round", map: m.map.name });
+}
+
 export function mapOf(m) {
-  return MAPS[m.mapIndex];
+  return m.map || MAPS[m.mapIndex];
 }
 
 function solidRects(m) {
-  return mapOf(m).platforms;
+  return solidBoxes(m);
 }
 
 function overlap(ax, ay, aw, ah, b) {
@@ -243,8 +312,10 @@ function shoot(m, f, input) {
       life: 1.6,
     });
   }
-  f.vx -= Math.cos(f.aim) * w.recoil * 0.5;
-  f.vy -= Math.sin(f.aim) * w.recoil * 0.25;
+  // Recoil pushes the shooter opposite the aim, hard enough to move and to lift you when firing down.
+  f.vx -= Math.cos(f.aim) * w.recoil;
+  f.vy -= Math.sin(f.aim) * w.recoil * 0.9;
+  if (f.vy < -40) f.grounded = false;
   m.events.push({ t: "shot", weapon: f.weapon, x: hx, y: hy });
   if (f.ammo <= 0) {
     m.events.push({ t: "empty", x: f.x, y: f.y });
@@ -304,7 +375,9 @@ function tryPickup(m, f) {
 
 function spawnDrop(m) {
   const map = mapOf(m);
-  const p = map.platforms[Math.floor(m.rng() * map.platforms.length)];
+  const spots = solidBoxes(m).filter((r) => r.w >= 60 && r.y > 80);
+  if (!spots.length) return;
+  const p = spots[Math.floor(m.rng() * spots.length)];
   const weapon = DROP_POOL[Math.floor(m.rng() * DROP_POOL.length)];
   m.drops.push({
     x: p.x + 30 + m.rng() * Math.max(10, p.w - 60),
@@ -323,7 +396,7 @@ function laserOn(hz, t) {
 }
 
 function stepRagdolls(m, dt) {
-  const rects = mapOf(m).platforms;
+  const rects = solidBoxes(m);
   for (const f of m.fighters) stepRagdoll(f, rects, dt);
 }
 
@@ -352,8 +425,24 @@ export function step(m, inputs, dt) {
   }
   if (m.phase === "over") {
     m.phaseT -= dt;
-    if (m.phaseT <= 0) startRound(m);
+    if (m.phaseT <= 0) beginTravel(m);
     else stepRagdolls(m, dt);
+    return;
+  }
+  if (m.phase === "travel") {
+    m.phaseT -= dt;
+    const dur = m.travelDur || 2.6;
+    const u = Math.max(0, Math.min(1, 1 - m.phaseT / dur));
+    const e = u * u * (3 - 2 * u);
+    m.fighters.forEach((f, i) => {
+      const a = m.travelFrom[i];
+      const b = m.targets[i];
+      f.x = a.x + (b.x - a.x) * e;
+      f.y = a.y + (b.y - a.y) * e - Math.sin(u * Math.PI) * 150;
+      f.vx = (b.x - a.x) * 0.6;
+      f.grounded = false;
+    });
+    if (m.phaseT <= 0) finishTravel(m);
     return;
   }
   if (m.phase === "done") {
@@ -363,6 +452,8 @@ export function step(m, inputs, dt) {
 
   const map = mapOf(m);
   m.fightT = (m.fightT || 0) + dt;
+
+  stepProps(m, dt);
 
   m.dropTimer -= dt;
   if (m.dropTimer <= 0) {
@@ -414,8 +505,19 @@ export function step(m, inputs, dt) {
 
     f.vy += GRAV * dt;
     if (f.vy > 1400) f.vy = 1400;
+    pushCrates(m, f, PW, PH);
+    const prevFeet = f.y;
     const res = moveBox(m, f, PW, PH, dt);
     f.grounded = res.ground;
+    if (!f.grounded) {
+      const land = landOnPlanks(m, f, prevFeet, PW / 2);
+      if (land) {
+        f.y = land.surf;
+        f.vy = 0;
+        f.grounded = true;
+        f.stand = land.p;
+      }
+    }
     if (f.grounded) f.jumps = 0;
 
     if (inp.fire) shoot(m, f, inp);
@@ -425,6 +527,7 @@ export function step(m, inputs, dt) {
     for (const hz of map.hazards) {
       if (hz.type === "spikes" && overlap(f.x - PW / 2, f.y - PH, PW, PH, hz)) kill(m, f, -1);
       if (hz.type === "laser" && laserOn(hz, m.time) && overlap(f.x - PW / 2, f.y - PH, PW, PH, hz)) kill(m, f, -1);
+      if (hz.type === "lava" && overlap(f.x - PW / 2, f.y - PH, PW, PH, hz)) kill(m, f, -1);
     }
     if (f.y > H + 80 || f.x < -80 || f.x > W + 80) kill(m, f, -1);
   });
@@ -437,7 +540,12 @@ export function step(m, inputs, dt) {
       b.x += (b.vx * dt) / steps;
       b.y += (b.vy * dt) / steps;
       let dead = false;
-      for (const r of map.platforms) {
+      const propHit = bulletHitsProp(m, b);
+      if (propHit) {
+        dead = true;
+        burst(m, b.x, b.y, propHit.color, 4, 140);
+      }
+      for (const r of dead ? [] : map.platforms) {
         if (b.x > r.x && b.x < r.x + r.w && b.y > r.y && b.y < r.y + r.h) {
           dead = true;
           burst(m, b.x, b.y, "#5b5146", 3, 120);
@@ -507,6 +615,7 @@ export function step(m, inputs, dt) {
     m.phaseT = 2.6;
     if (alive.length === 1) {
       m.winner = alive[0].slot;
+      m.crown = m.winner;
       m.players[m.winner].wins += 1;
       m.events.push({ t: "win", slot: m.winner });
       if (m.players[m.winner].wins >= WINS_NEEDED) {
@@ -523,8 +632,14 @@ export function step(m, inputs, dt) {
 export function rematch(m) {
   for (const p of m.players) p.wins = 0;
   m.matchWinner = null;
+  m.crown = null;
   m.round = 0;
   startRound(m);
+}
+
+function packPrev(m) {
+  const fake = { props: m.prevProps, map: MAPS[m.prevMap] };
+  return packProps(fake);
 }
 
 function r1(n) {
@@ -543,6 +658,13 @@ export function snapshot(m) {
     tm: r2(m.time),
     ft: r2(m.fightT || 0),
     wn: m.winner,
+    cr: m.crown ?? null,
+    pm: m.prevMap ?? null,
+    td: m.travelDur || 2.6,
+    tf: m.travelFrom ? m.travelFrom.map((p) => [r1(p.x), r1(p.y)]) : null,
+    tg: m.targets ? m.targets.map((p) => [r1(p.x), r1(p.y)]) : null,
+    pp: packProps(m),
+    pmProps: m.prevProps ? packPrev(m) : null,
     mw: m.matchWinner,
     sc: m.players.map((p) => p.wins),
     kd: m.players.map((p) => [p.name, p.kind]),
@@ -563,6 +685,11 @@ export function fromSnapshot(s, prev) {
   m.time = s.tm;
   m.fightT = s.ft || 0;
   m.winner = s.wn;
+  m.crown = s.cr ?? null;
+  m.prevMap = s.pm ?? null;
+  m.travelDur = s.td || 2.6;
+  m.travelFrom = s.tf ? s.tf.map((a) => ({ x: a[0], y: a[1] })) : null;
+  m.targets = s.tg ? s.tg.map((a) => ({ x: a[0], y: a[1] })) : null;
   m.matchWinner = s.mw;
   m.players = s.kd.map((k, i) => ({ slot: i, name: k[0], kind: k[1], wins: s.sc[i] }));
   m.fighters = s.f.map((a, i) => ({
@@ -573,6 +700,13 @@ export function fromSnapshot(s, prev) {
   m.bullets = s.b.map((a) => ({ x: a[0], y: a[1], vx: a[2], vy: a[3] }));
   m.drops = s.d.map((a) => ({ x: a[0], y: a[1], weapon: a[2], life: a[3] }));
   const map = MAPS[s.mi];
+  m.map = map;
+  unpackProps(m, s.pp);
+  if (m.prevMap != null && s.pmProps) {
+    const prev = { props: null, map: MAPS[m.prevMap] };
+    unpackProps(prev, s.pmProps);
+    m.prevProps = prev.props;
+  }
   m.barrels = map.barrels.map((b, i) => ({ id: i, x: b.x, y: b.y, alive: !!s.br[i] }));
   m.parts = m.parts || [];
   return m;

@@ -1,6 +1,7 @@
 import { MAPS, W, H } from "./maps.js";
 import { poseFor, HEAD, NECK, HIP, LEL, LH, REL, RH, LKN, LF, RKN, RF } from "./ragdoll.js";
 import { COLORS, COLOR_NAMES, WEAPONS, WINS_NEEDED, mapOf } from "./sim.js";
+import { blinkAlpha } from "./props.js";
 
 // Visual style follows the flat, painted look of stick-figure platform brawlers:
 // dark moody backdrops, chunky unoutlined platforms with a bright top lip,
@@ -10,6 +11,14 @@ const UI = "'Lilita One', 'Trebuchet MS', sans-serif";
 const INK = "#10131c";
 
 const THEMES = {
+
+  woods: { sky: ["#1d3550", "#14263c"], body: "#0e1a2c", lip: "#d9c27a", lipH: 8, far: "#18304a" },
+  desert: { sky: ["#6b4a32", "#3e2a22"], body: "#c4964e", lip: "#e2bc72", lipH: 6, far: "#553826" },
+  factory: { sky: ["#1a2230", "#10151e"], body: "#12151f", lip: "#e8eefc", lipH: 4, far: "#161c28" },
+  castle: { sky: ["#3a4658", "#232c3a"], body: "#4d5566", lip: "#7d8798", lipH: 6, far: "#2c3544" },
+  winter: { sky: ["#8fb4cc", "#5d87a6"], body: "#d7eef8", lip: "#ffffff", lipH: 6, far: "#79a3bd" },
+  lava: { sky: ["#3a1c22", "#1c1016"], body: "#2a1a22", lip: "#e0622a", lipH: 6, far: "#2a161c" },
+  halloween: { sky: ["#2a1c3a", "#140e22"], body: "#3b3150", lip: "#efe3c4", lipH: 6, far: "#20162e" },
   snow: {
     sky: ["#0b1a33", "#13294a"],
     body: "#3f8f98",
@@ -211,6 +220,42 @@ export function drawBackdrop(ctx, map, time = 0) {
     ctx.closePath();
     ctx.fill();
     stars(ctx, 50, 33, "#ffd58a");
+  } else if (map.theme === "woods") {
+    hills(ctx, "#17304c", 430, 160, 2);
+    tree(ctx, 90, 640, 300, "#10243a");
+    tree(ctx, 250, 660, 220, "#12283f");
+    tree(ctx, 1040, 650, 260, "#10243a");
+    tree(ctx, 1200, 670, 210, "#12283f");
+  } else if (map.theme === "desert") {
+    hills(ctx, "#5a3c28", 520, 140, 5);
+    ctx.fillStyle = "rgba(255, 214, 150, 0.08)";
+    ctx.beginPath();
+    ctx.moveTo(W * 0.62, 0);
+    ctx.lineTo(W * 0.78, 0);
+    ctx.lineTo(W * 0.5, H);
+    ctx.lineTo(W * 0.28, H);
+    ctx.closePath();
+    ctx.fill();
+  } else if (map.theme === "factory") {
+    ctx.strokeStyle = "rgba(180, 200, 230, 0.06)";
+    ctx.lineWidth = 2;
+    for (let x = 0; x < W; x += 80) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = 0; y < H; y += 80) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+  } else if (map.theme === "lava") {
+    hills(ctx, "#2a1418", 480, 180, 8);
+  } else if (map.theme === "halloween") {
+    stars(ctx, 60, 4, "#e8d8ff");
+    hills(ctx, "#1a1228", 560, 120, 7);
+  } else if (map.theme === "winter") {
+    ctx.fillStyle = "rgba(255,255,255,0.7)";
+    const rr = rand(8);
+    for (let i = 0; i < 50; i++) {
+      const x = (rr() * W + time * 12) % W;
+      const y = (rr() * H + time * 28) % H;
+      ctx.fillRect(x, y, 3, 3);
+    }
+  } else if (map.theme === "castle") {
+    hills(ctx, "#2a3342", 500, 150, 1);
   } else if (map.theme === "saws") {
     hills(ctx, th.far, 300, 220, 6);
     blob(ctx, 120, 640, 150, "#a3242e");
@@ -707,16 +752,258 @@ function centerText(ctx, lines) {
   ctx.restore();
 }
 
-export function drawMatch(ctx, m, view = {}) {
-  const map = mapOf(m);
-  drawBackdrop(ctx, map, m.time);
+
+function crateFace(ctx, x, y, s) {
+  ctx.fillStyle = "#b9853f";
+  ctx.fillRect(x, y, s, s);
+  ctx.fillStyle = "#8d6129";
+  ctx.fillRect(x, y, s, 3);
+  ctx.fillRect(x, y + s - 3, s, 3);
+  ctx.fillRect(x, y, 3, s);
+  ctx.fillRect(x + s - 3, y, 3, s);
+  ctx.strokeStyle = "#9a6c30";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x + 5, y + 5);
+  ctx.lineTo(x + s - 5, y + s - 5);
+  ctx.moveTo(x + s - 5, y + 5);
+  ctx.lineTo(x + 5, y + s - 5);
+  ctx.stroke();
+}
+
+function drawCrate(ctx, c) {
+  if (c.long) {
+    ctx.fillStyle = "#b9853f";
+    ctx.fillRect(c.x, c.y, c.w, c.h);
+    ctx.fillStyle = "#8d6129";
+    ctx.fillRect(c.x, c.y + c.h - 4, c.w, 4);
+    ctx.fillRect(c.x, c.y, c.w, 3);
+    ctx.strokeStyle = "#9a6c30";
+    ctx.lineWidth = 3;
+    for (let x = c.x; x < c.x + c.w - 4; x += 52) {
+      ctx.strokeRect(x + 4, c.y + 5, Math.min(44, c.x + c.w - x - 8), c.h - 10);
+    }
+    return;
+  }
+  const s = Math.min(c.w, c.h);
+  for (let y = c.y; y < c.y + c.h - 1; y += s) {
+    for (let x = c.x; x < c.x + c.w - 1; x += s) crateFace(ctx, x, y, s);
+  }
+}
+
+function plankPoly(ctx, p, thick, fill) {
+  ctx.save();
+  ctx.translate(p.cx, p.cy);
+  ctx.rotate(p.ang);
+  ctx.fillStyle = fill;
+  ctx.fillRect(-p.len / 2, -thick / 2, p.len, thick);
+  ctx.restore();
+}
+
+function drawChainLinks(ctx, x, y0, y1, broken) {
+  if (broken) return;
+  ctx.strokeStyle = "#2b3140";
+  ctx.lineWidth = 3;
+  for (let y = y0; y < y1 - 6; y += 14) {
+    ctx.beginPath();
+    ctx.ellipse(x, y + 7, 5, 8, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = "#6d7688";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.strokeStyle = "#2b3140";
+    ctx.lineWidth = 3;
+  }
+}
+
+export function drawProps(ctx, props, map, time) {
+  if (!props) return;
+  const th = themeOf(map);
+  // chains behind platforms
+  for (const p of props) {
+    if (p.kind !== "chain" || p.gone) continue;
+    for (const l of p.links) {
+      if (p.falling || l.hp <= 0) continue;
+      drawChainLinks(ctx, l.x, p.top, p.y);
+    }
+  }
+  for (const p of props) {
+    if (p.kind === "crate") drawCrate(ctx, p);
+    else if (p.kind === "beam") {
+      plankPoly(ctx, p, 16, "#8a5a32");
+      ctx.save();
+      ctx.translate(p.cx, p.cy);
+      ctx.rotate(p.ang);
+      ctx.fillStyle = "#c08a4e";
+      ctx.fillRect(-p.len / 2, -8, p.len, 4);
+      ctx.restore();
+      ctx.fillStyle = "#5c4634";
+      ctx.beginPath();
+      ctx.moveTo(p.cx - 16, p.cy + 34);
+      ctx.lineTo(p.cx + 16, p.cy + 34);
+      ctx.lineTo(p.cx, p.cy + 4);
+      ctx.closePath();
+      ctx.fill();
+    } else if (p.kind === "pivot") {
+      plankPoly(ctx, p, 16, "#1b2233");
+      ctx.save();
+      ctx.translate(p.cx, p.cy);
+      ctx.rotate(p.ang);
+      ctx.fillStyle = "#ff4a3d";
+      ctx.fillRect(-p.len / 2 + 8, -12, p.len - 16, 4);
+      ctx.restore();
+      ctx.fillStyle = "#3a4154";
+      ctx.beginPath();
+      ctx.arc(p.cx, p.cy, 8, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (p.kind === "spin") {
+      plankPoly(ctx, p, 18, th.body);
+      ctx.save();
+      ctx.translate(p.cx, p.cy);
+      ctx.rotate(p.ang);
+      ctx.fillStyle = "#e8eefc";
+      ctx.fillRect(-p.len / 2, -9, p.len, 4);
+      ctx.restore();
+      ctx.fillStyle = "#0e1220";
+      ctx.beginPath();
+      ctx.arc(p.cx, p.cy, 7, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (p.kind === "chain" && !p.gone) {
+      ctx.fillStyle = th.body;
+      ctx.fillRect(p.x, p.y, p.w, Math.max(p.h, 26));
+      ctx.fillStyle = th.lip;
+      ctx.fillRect(p.x, p.y, p.w, 6);
+    } else if (p.kind === "step" && !p.gone) {
+      const cracking = p.t >= 0;
+      ctx.save();
+      if (cracking) ctx.translate(Math.sin(p.t * 60) * 2, 0);
+      ctx.globalAlpha = p.t > 0.9 ? Math.max(0, 1 - (p.t - 0.9)) : 1;
+      ctx.fillStyle = "#d9c48a";
+      ctx.fillRect(p.x, p.y, p.w, Math.max(p.h, 24));
+      ctx.fillStyle = "#f3e6b8";
+      ctx.fillRect(p.x, p.y, p.w, 5);
+      if (cracking) {
+        ctx.strokeStyle = "#6d5a32";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(p.x + p.w * 0.3, p.y);
+        ctx.lineTo(p.x + p.w * 0.42, p.y + 12);
+        ctx.lineTo(p.x + p.w * 0.34, p.y + 24);
+        ctx.moveTo(p.x + p.w * 0.7, p.y);
+        ctx.lineTo(p.x + p.w * 0.6, p.y + 14);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (p.kind === "mover") {
+      ctx.fillStyle = "#151826";
+      ctx.fillRect(p.x, p.y, p.w, Math.max(p.h, 24));
+      ctx.fillStyle = "#e7f2ff";
+      ctx.fillRect(p.x, p.y, p.w, 4);
+      ctx.fillStyle = "#3d6cff";
+      ctx.fillRect(p.x + 6, p.y + 10, p.w - 12, 4);
+    } else if (p.kind === "belt") {
+      ctx.fillStyle = "#1a1d29";
+      ctx.fillRect(p.x, p.y, p.w, p.h);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(p.x, p.y, p.w, 16);
+      ctx.clip();
+      ctx.fillStyle = "#3a4154";
+      const off = ((p.scroll % 28) + 28) % 28;
+      for (let x = p.x - 28 + off; x < p.x + p.w; x += 28) {
+        ctx.fillRect(x, p.y + 3, 14, 8);
+      }
+      ctx.restore();
+      ctx.fillStyle = "#d5deef";
+      ctx.fillRect(p.x, p.y, p.w, 3);
+    } else if (p.kind === "ice" && !p.gone) {
+      ctx.fillStyle = "#9fd4ea";
+      ctx.fillRect(p.x, p.y, p.w, p.h);
+      ctx.fillStyle = "#e8fbff";
+      ctx.fillRect(p.x, p.y, p.w, 6);
+      ctx.fillStyle = "rgba(255,255,255,0.35)";
+      ctx.fillRect(p.x + 6, p.y + 10, 6, Math.max(8, p.h - 20));
+      const cracks = p.max - p.hp;
+      ctx.strokeStyle = "rgba(40, 90, 130, 0.8)";
+      ctx.lineWidth = 2;
+      for (let i = 0; i < cracks; i++) {
+        const cx = p.x + ((i * 37) % Math.max(10, p.w - 8)) + 4;
+        const cy = p.y + ((i * 53) % Math.max(10, p.h - 8)) + 4;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + 10, cy + 14);
+        ctx.lineTo(cx + 2, cy + 24);
+        ctx.stroke();
+      }
+    } else if (p.kind === "sink") {
+      ctx.fillStyle = "#3a2230";
+      ctx.fillRect(p.x + 18, p.y + p.h, p.w - 36, Math.max(0, 680 - p.y - p.h));
+      ctx.fillStyle = "#5a3140";
+      ctx.fillRect(p.x, p.y, p.w, p.h);
+      ctx.fillStyle = "#ff7a3a";
+      ctx.fillRect(p.x, p.y, p.w, 6);
+    } else if (p.kind === "blink") {
+      ctx.save();
+      ctx.globalAlpha = blinkAlpha(p);
+      ctx.fillStyle = "#efe3c4";
+      ctx.fillRect(p.x, p.y, p.w, Math.max(p.h, 24));
+      ctx.fillStyle = "#fff8e6";
+      ctx.fillRect(p.x, p.y, p.w, 5);
+      ctx.restore();
+    }
+  }
+}
+
+function drawArena(ctx, map, props, barrels, time) {
   const th = themeOf(map);
   for (const r of map.platforms) drawPlatform(ctx, r, th, map);
+  drawProps(ctx, props, map, time);
   for (const hz of map.hazards) {
     if (hz.type === "spikes") drawSpikes(ctx, hz);
-    if (hz.type === "laser") drawLaser(ctx, hz, m.time);
+    if (hz.type === "laser") drawLaser(ctx, hz, time);
+    if (hz.type === "lava") drawLava(ctx, hz, time);
   }
-  for (const b of m.barrels) drawBarrel(ctx, b);
+  for (const b of barrels || []) drawBarrel(ctx, b);
+}
+
+function drawLava(ctx, hz, t) {
+  ctx.fillStyle = "#e2561d";
+  ctx.fillRect(hz.x, hz.y, hz.w, hz.h);
+  ctx.fillStyle = "#ffb13b";
+  ctx.beginPath();
+  ctx.moveTo(hz.x, hz.y + 8);
+  for (let x = hz.x; x <= hz.x + hz.w; x += 20) ctx.lineTo(x, hz.y + 4 + Math.sin(x * 0.04 + t * 3) * 4);
+  ctx.lineTo(hz.x + hz.w, hz.y + 14);
+  ctx.lineTo(hz.x, hz.y + 14);
+  ctx.closePath();
+  ctx.fill();
+}
+
+export function drawMatch(ctx, m, view = {}) {
+  const map = mapOf(m);
+  const traveling = m.phase === "travel" && m.prevMap != null;
+  let slide = 0;
+  if (traveling) {
+    const dur = m.travelDur || 2.6;
+    const u = Math.max(0, Math.min(1, 1 - m.phaseT / dur));
+    slide = u * u * (3 - 2 * u);
+  }
+  if (traveling) {
+    const prev = MAPS[m.prevMap];
+    drawBackdrop(ctx, prev, m.time);
+    ctx.save();
+    ctx.translate(-slide * W, 0);
+    drawArena(ctx, prev, m.prevProps, m.prevBarrels, m.time);
+    ctx.restore();
+    ctx.save();
+    ctx.translate((1 - slide) * W, 0);
+    drawBackdrop(ctx, map, m.time);
+    drawArena(ctx, map, m.props, m.barrels, m.time);
+    ctx.restore();
+  } else {
+    drawBackdrop(ctx, map, m.time);
+    drawArena(ctx, map, m.props, m.barrels, m.time);
+  }
   for (const d of m.drops) drawDrop(ctx, d, m.time);
 
   ctx.lineCap = "round";
@@ -743,7 +1030,7 @@ export function drawMatch(ctx, m, view = {}) {
   });
   m.fighters.forEach((f, i) => {
     if (!f.alive) return;
-    drawRagdollStick(ctx, f, { label: view.labels?.[i], crown: leader > 0 && m.players[i].wins === leader });
+    drawRagdollStick(ctx, f, { label: view.labels?.[i], crown: m.crown === i });
   });
 
   for (const p of m.parts || []) {
@@ -777,6 +1064,9 @@ export function drawMatch(ctx, m, view = {}) {
   } else if (m.phase === "over") {
     const text = m.winner == null ? "Nobody wins that one" : `${COLOR_NAMES[m.winner]} wins the round`;
     centerText(ctx, [{ text, color: m.winner == null ? "#ffffff" : COLORS[m.winner], font: `76px ${DISPLAY}` }]);
+  } else if (m.phase === "travel") {
+    const text = m.winner == null ? "Next round" : `${COLOR_NAMES[m.winner]} wins the round`;
+    centerText(ctx, [{ text, color: m.winner == null ? "#ffffff" : COLORS[m.winner], font: `64px ${DISPLAY}` }]);
   } else if (m.phase === "done") {
     const lines = [{ text: `${COLOR_NAMES[m.matchWinner]} wins the match!`, color: COLORS[m.matchWinner], font: `84px ${DISPLAY}` }];
     if (view.doneHint) lines.push({ text: view.doneHint, font: `30px ${UI}` });

@@ -116,6 +116,11 @@ const game = {
   controlIndex: 0,
   pendingStart: null, // solo | create | join
   pendingCode: "",
+  nickname: "",
+  nickDraft: "",
+  nickFor: null, // local | create | join
+  nickStep: 0,
+  localNames: ["", ""],
   menuIndex: 0,
   match: null,
   cpuMem: {},
@@ -150,7 +155,10 @@ function notice(text, t = 3) {
 
 function localPlayers(mode) {
   if (mode === "solo") return [{ kind: "human", name: "You" }, { kind: "cpu", name: "Computer" }, { kind: "cpu", name: "Computer 2" }];
-  return [{ kind: "human", name: "Player 1" }, { kind: "human", name: "Player 2" }];
+  return [
+    { kind: "human", name: game.localNames[0] || "Player 1" },
+    { kind: "human", name: game.localNames[1] || "Player 2" },
+  ];
 }
 
 function startLocal(mode) {
@@ -181,7 +189,7 @@ async function createOnline() {
     const net = joinRoom({
       code: game.code,
       role: "host",
-      name: "Host",
+      name: game.nickname || "Host",
       onMessage: hostMessage,
       onRoster: (list) => (game.roster = list.filter((r) => r.role === "host" || r.role === "guest")),
     });
@@ -202,7 +210,7 @@ async function joinOnline(code) {
     const net = joinRoom({
       code,
       role: "guest",
-      name: "Guest",
+      name: game.nickname || "Guest",
       onMessage: guestMessage,
       onRoster: (list) => {
         game.roster = list;
@@ -265,8 +273,9 @@ function guestMessage(msg) {
 function startOnlineMatch() {
   const slots = hostSlots();
   const guests = [...slots.values()].filter((s) => s > 0).length;
-  const players = [{ kind: "human", name: "Host" }];
-  for (let i = 0; i < guests; i++) players.push({ kind: "human", name: `Player ${i + 2}` });
+  const guestList = game.roster.filter((r) => r.role === "guest").slice(0, 3);
+  const players = [{ kind: "human", name: game.nickname || "Host" }];
+  for (let i = 0; i < guests; i++) players.push({ kind: "human", name: cleanNick(guestList[i]?.name) || `Player ${i + 2}` });
   if (game.fillCpu) while (players.length < 4 && players.length < 3) players.push({ kind: "cpu", name: "Computer" });
   if (players.length < 2) players.push({ kind: "cpu", name: "Computer" });
   game.match = createMatch(players);
@@ -348,8 +357,8 @@ function finishControls() {
   game.pendingStart = null;
   game.pendingCode = "";
   if (pending === "solo") startLocal("solo");
-  else if (pending === "create") createOnline();
-  else if (pending === "join") joinOnline(code);
+  else if (pending === "create") askNickname("create", code);
+  else if (pending === "join") askNickname("join", code);
   else game.screen = "menu";
 }
 
@@ -403,6 +412,99 @@ function drawControls() {
   ctx.font = `22px ${UI}`;
   ctx.fillStyle = "rgba(255,255,255,0.7)";
   ctx.fillText("Choose with W/S or the arrows, Enter to pick. Esc goes back.", W / 2, 640);
+  drawNotice();
+}
+
+
+function cleanNick(name) {
+  return String(name || "").replace(/[^A-Za-z0-9 '\-]/g, "").replace(/\s+/g, " ").trim().slice(0, 12);
+}
+
+function askNickname(kind, code = "") {
+  game.nickFor = kind;
+  game.pendingCode = code || game.pendingCode;
+  game.nickStep = 0;
+  game.nickDraft = kind === "local" ? (game.localNames[0] || "") : (game.nickname || "");
+  game.screen = "nick";
+}
+
+function finishNickname() {
+  const nick = cleanNick(game.nickDraft);
+  if (!nick) return;
+  if (game.nickFor === "local") {
+    game.localNames[game.nickStep] = nick;
+    if (game.nickStep === 0) {
+      game.nickStep = 1;
+      game.nickDraft = game.localNames[1] || "";
+      return;
+    }
+    game.nickFor = null;
+    startLocal("local");
+    return;
+  }
+  game.nickname = nick;
+  const kind = game.nickFor;
+  const code = game.pendingCode;
+  game.nickFor = null;
+  game.pendingCode = "";
+  if (kind === "create") createOnline();
+  else if (kind === "join") joinOnline(code);
+  else game.screen = "menu";
+}
+
+function updateNickname() {
+  if (wasPressed("Escape")) {
+    if (game.nickFor === "local" && game.nickStep === 1) {
+      game.localNames[1] = cleanNick(game.nickDraft);
+      game.nickStep = 0;
+      game.nickDraft = game.localNames[0] || "";
+      return;
+    }
+    const kind = game.nickFor;
+    game.nickFor = null;
+    if (kind === "create" || kind === "join") {
+      game.pendingStart = kind;
+      game.screen = "controls";
+    } else {
+      game.pendingCode = "";
+      game.screen = "menu";
+    }
+    return;
+  }
+  for (const ch of typed) {
+    if (ch === "\b") game.nickDraft = game.nickDraft.slice(0, -1);
+    else if (/[A-Za-z0-9 '\-]/.test(ch) && game.nickDraft.length < 12) game.nickDraft += ch;
+  }
+  if (wasPressed("Enter")) finishNickname();
+}
+
+function drawNickname() {
+  paper(ctx, "#efe6d2");
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `72px ${DISPLAY}`;
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 12;
+  ctx.strokeStyle = "rgba(6, 10, 20, 0.9)";
+  const title = game.nickFor === "local"
+    ? `PLAYER ${game.nickStep + 1}, WHAT'S YOUR NICKNAME?`
+    : "WHAT'S YOUR NICKNAME?";
+  ctx.strokeText(title, W / 2, 220);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(title, W / 2, 220);
+
+  const shown = game.nickDraft + "_";
+  ctx.font = `84px ${DISPLAY}`;
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = "rgba(6, 10, 20, 0.9)";
+  ctx.strokeText(shown, W / 2, 380);
+  ctx.fillStyle = "#ffd23f";
+  ctx.fillText(shown, W / 2, 380);
+
+  ctx.font = `24px ${UI}`;
+  ctx.fillStyle = "rgba(255,255,255,0.75)";
+  ctx.fillText("Type a nickname, up to 12 characters, then press Enter.", W / 2, 470);
+  ctx.fillText("Esc goes back.", W / 2, 510);
   drawNotice();
 }
 
@@ -529,7 +631,7 @@ function updateMenu(dt) {
   if (wasPressed("Enter", "Space") || clickPick) {
     const id = MENU[game.menuIndex].id;
     if (id === "solo") askControls("solo");
-    if (id === "local") startLocal("local");
+    if (id === "local") askNickname("local");
     if (id === "create") askControls("create");
     if (id === "join") {
       game.joining = true;
@@ -644,12 +746,19 @@ function drawPlay() {
   }
   if (game.mode === "guest" && performance.now() - game.lastSnap > 4000) view.banner = "Connection lost?";
   const labels = m.fighters.map((_, i) => {
-    if (game.mode === "local") return `P${i + 1}`;
     if (game.mode === "solo") return i === 0 ? "YOU" : "";
-    const mine = game.mode === "guest" ? game.mySlot : 0;
-    return i === mine ? "YOU" : "";
+    const p = m.players[i];
+    if (!p || p.kind === "cpu") return "";
+    return p.name || "";
   });
   view.labels = labels;
+  view.hudNames = m.fighters.map((_, i) => {
+    if (game.mode === "solo") return i === 0 ? "YOU" : "";
+    const p = m.players[i];
+    if (!p) return "";
+    if (p.kind === "cpu") return "CPU";
+    return p.name || "";
+  });
   drawMatch(ctx, m, view);
 
   ctx.save();
@@ -681,6 +790,7 @@ function frame(now) {
 
   if (game.screen === "menu") updateMenu(dt);
   else if (game.screen === "controls") updateControls();
+  else if (game.screen === "nick") updateNickname();
   else if (game.screen === "lobby") updateLobby();
   else if (game.screen === "play") updatePlay(dt);
 
@@ -689,6 +799,7 @@ function frame(now) {
   void dpr;
   if (game.screen === "menu") drawTitle();
   else if (game.screen === "controls") drawControls();
+  else if (game.screen === "nick") drawNickname();
   else if (game.screen === "lobby") drawLobby();
   else drawPlay();
 

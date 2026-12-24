@@ -692,6 +692,13 @@ function drawDrop(ctx, d, time) {
   ctx.restore();
 }
 
+
+function winnerName(m, i) {
+  const p = m.players?.[i];
+  if (p && p.kind === "human" && p.name && !["You", "Host", "Guest", "Player 1", "Player 2", "Computer"].includes(p.name)) return p.name;
+  return COLOR_NAMES[i];
+}
+
 function hud(ctx, m, labels) {
   ctx.save();
   ctx.textBaseline = "middle";
@@ -1053,7 +1060,7 @@ export function drawMatch(ctx, m, view = {}) {
     centerText(ctx, [{ text: "Water rising soon!", font: `40px ${DISPLAY}`, color: "#bfe3ff" }]);
   }
 
-  hud(ctx, m, view.hudNames);
+  hud(ctx, m, view.hudNames || view.labels);
 
   if (m.phase === "intro") {
     centerText(ctx, [
@@ -1062,13 +1069,13 @@ export function drawMatch(ctx, m, view = {}) {
       { text: m.phaseT > 0.6 ? "Ready..." : "FIGHT!", font: `70px ${DISPLAY}`, color: m.phaseT > 0.6 ? "#ffffff" : "#ff5a48" },
     ]);
   } else if (m.phase === "over") {
-    const text = m.winner == null ? "Nobody wins that one" : `${COLOR_NAMES[m.winner]} wins the round`;
+    const text = m.winner == null ? "Nobody wins that one" : `${winnerName(m, m.winner)} wins the round`;
     centerText(ctx, [{ text, color: m.winner == null ? "#ffffff" : COLORS[m.winner], font: `76px ${DISPLAY}` }]);
   } else if (m.phase === "travel") {
-    const text = m.winner == null ? "Next round" : `${COLOR_NAMES[m.winner]} wins the round`;
+    const text = m.winner == null ? "Next round" : `${winnerName(m, m.winner)} wins the round`;
     centerText(ctx, [{ text, color: m.winner == null ? "#ffffff" : COLORS[m.winner], font: `64px ${DISPLAY}` }]);
   } else if (m.phase === "done") {
-    const lines = [{ text: `${COLOR_NAMES[m.matchWinner]} wins the match!`, color: COLORS[m.matchWinner], font: `84px ${DISPLAY}` }];
+    const lines = [{ text: `${winnerName(m, m.matchWinner)} wins the match!`, color: COLORS[m.matchWinner], font: `84px ${DISPLAY}` }];
     if (view.doneHint) lines.push({ text: view.doneHint, font: `30px ${UI}` });
     centerText(ctx, lines);
   }

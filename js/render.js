@@ -693,15 +693,16 @@ export function drawRagdollStick(ctx, f, opts = {}) {
   ctx.restore();
 
   if (opts.label && f.alive) {
-    const top = Math.min(P[HEAD][1], f.y - 70) - 22;
+    // Label the controllable body, not a lagging ragdoll head after a hit.
+    const top = f.y - 84;
     ctx.save();
     ctx.font = `22px ${DISPLAY}`;
     ctx.textAlign = "center";
     ctx.lineWidth = 5;
     ctx.strokeStyle = "rgba(10,12,20,0.8)";
-    ctx.strokeText(opts.label, P[HEAD][0], top);
+    ctx.strokeText(opts.label, f.x, top);
     ctx.fillStyle = "#ffffff";
-    ctx.fillText(opts.label, P[HEAD][0], top);
+    ctx.fillText(opts.label, f.x, top);
     ctx.restore();
   }
 }

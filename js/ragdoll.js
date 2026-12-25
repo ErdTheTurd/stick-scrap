@@ -271,7 +271,9 @@ function collidePoint(p, rects, radius, bounce, friction) {
 
 export function hitRagdoll(f, kx, ky) {
   if (!f.rag) return;
-  f.rag.loose = Math.min(1, f.rag.loose + 1.15 + Math.hypot(kx, ky) / 650);
+  // Brief knock-off-balance (Stick Fight style). Cap so living fighters can
+  // stand back up quickly instead of staying crumpled for seconds.
+  f.rag.loose = Math.min(0.92, f.rag.loose + 0.55 + Math.hypot(kx, ky) / 900);
   f.rag.rest = 0;
   const s = 1 / 60;
   // Heavy torso takes the hit; light limbs lag and whip, which reads as weight.
@@ -491,50 +493,60 @@ export function stepRagdoll(f, rects, dt, planks = []) {
   const h = Math.min(dt, 0.033) / steps;
   for (let s = 0; s < steps; s++) {
     const dead = !f.alive || rag.dead;
-    // Hits stay floppy longer so the weight of limbs is visible.
-    rag.loose = Math.max(0, rag.loose - h * (dead ? 0.12 : 0.16));
+    // Corpses stay limp. Living fighters recover fast so controls stay readable.
+    let recover = dead ? 0.12 : 1.35;
+    if (!dead) {
+      // Active input (run / jump / punch) snaps them upright sooner.
+      if (Math.abs(f.vx) > 40 || f.charging || f.swing > 0) recover += 0.9;
+      if (!f.grounded) recover += 0.55;
+      // Rising from a jump / air jump: pull hard so the stick follows upward.
+      if (f.vy < -120) recover += 1.1;
+    }
+    rag.loose = Math.max(0, rag.loose - h * recover);
     const pose = dead ? null : poseFor(f);
     for (let i = 0; i < N; i++) {
       const p = rag.p[i];
       // Dead bodies keep more momentum; light limbs damp a bit more than the torso.
-      // Alive+loose: less air damp so the flop carries.
+      // Alive+loose: a short whip, then damp so they don't pile onto the floor.
       const damp = dead
         ? (p.grounded ? 0.93 : 0.978 - 0.006 / MASS[i])
-        : (rag.loose > 0.2 ? 0.985 : 0.968);
+        : (rag.loose > 0.45 ? 0.978 : 0.968);
       let vx = (p.x - p.px) * damp;
       let vy = (p.y - p.py) * damp;
-      const maxV = dead ? (36 + 4 * MASS[i]) : (rag.loose > 0.2 ? 30 : 24);
+      const maxV = dead ? (36 + 4 * MASS[i]) : (rag.loose > 0.45 ? 28 : 24);
       vx = Math.max(-maxV, Math.min(maxV, vx));
       vy = Math.max(-maxV, Math.min(maxV, vy));
       p.px = p.x; p.py = p.y;
       p.x += vx;
-      // Full gravity when dead; alive limbs sag more while loose from a hit.
+      // Full gravity when dead. Living limbs only sag lightly during a hit whip —
+      // heavy sag + weak follow was leaving them crumpled on the floor.
       const gScale = dead
         ? 1.05 + 0.12 * MASS[i]
-        : 0.22 + rag.loose * 0.75 + (0.1 / MASS[i]);
+        : 0.2 + rag.loose * 0.28 + (0.08 / MASS[i]);
       p.y += vy + G * h * h * gScale;
     }
     if (!dead) {
-      // Limbs follow loosely so running and hits swing them. While loose from a
-      // hit, the whole body (including hips) tracks the pose much less so the
-      // mass can flop instead of snapping upright.
-      const follow = Math.pow(1 - rag.loose, 1.6);
+      // Limbs trail while running and whip on hit, but the torso always keeps a
+      // base pull toward the standing pose so a living fighter never collapses.
+      const follow = 1 - rag.loose * 0.78;
       for (let i = 0; i < N; i++) {
         const p = rag.p[i];
-        let k = 0.08 * follow;
-        if ((f.charging || f.swing > 0) && !f.weapon) k = Math.max(k, 0.72 * (0.25 + 0.75 * follow));
-        if (i === HIP) k = 0.5 * follow; // no base pull — hits must be free to flop
-        else if (i === NECK) k = 0.32 * follow;
-        else if (i === HEAD) k = 0.12 * follow;
-        else if (i === LF || i === RF) k = (f.grounded ? 0.14 : 0.06) * follow;
-        else k *= 0.75 / MASS[i]; // light limbs trail harder
+        let k = 0.09 * follow;
+        if ((f.charging || f.swing > 0) && !f.weapon) k = Math.max(k, 0.72 * (0.35 + 0.65 * follow));
+        if (i === HIP) k = 0.22 + 0.48 * follow;
+        else if (i === NECK) k = 0.1 + 0.32 * follow;
+        else if (i === HEAD) k = 0.05 + 0.12 * follow;
+        else if (i === LF || i === RF) k = (f.grounded ? 0.16 : 0.08) * follow;
+        else k *= 0.8 / MASS[i]; // light limbs trail harder
+        // While rising (jump / air jump), track pose harder so limbs don't lag on the floor.
+        if (f.vy < -80) k = Math.max(k, i === HIP || i === NECK || i === HEAD ? 0.55 : 0.28);
         p.x += (pose[i][0] - p.x) * k;
         p.y += (pose[i][1] - p.y) * k;
       }
-      // Extra hip lock only when not reeling from a hit.
-      if (rag.loose < 0.25) {
+      // Hip lock strengthens as they recover from the hit.
+      {
         const hip = rag.p[HIP];
-        const hk = 0.6 * (1 - rag.loose);
+        const hk = 0.28 + 0.5 * (1 - rag.loose) + (f.vy < -80 ? 0.35 : 0);
         hip.x += (pose[HIP][0] - hip.x) * hk;
         hip.y += (pose[HIP][1] - hip.y) * hk;
       }

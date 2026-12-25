@@ -261,6 +261,8 @@ function moveBox(m, o, w, h, dt) {
   for (const r of rects) {
     if (overlap(o.x - w / 2, o.y - h, w, h, r)) {
       if (o.vy > 0) {
+        // Briefly ignore thin tops while dropping through (S / Down).
+        if ((o.dropT || 0) > 0 && r.h <= 36) continue;
         o.y = r.y;
         res.ground = true;
       } else if (o.vy < 0) {
@@ -587,19 +589,41 @@ export function step(m, inputs, dt) {
     else if (move !== 0) f.aim = move > 0 ? 0 : Math.PI;
     if (typeof inp.aim !== "number" && inp.u && move === 0) f.aim = -Math.PI / 2;
 
-    if (inp.d && f.grounded) {
-      // Drop through nothing; crouch is unused, so down is a fast fall in air.
+    if (inp.d) {
+      if (f.grounded) {
+        // Drop through thin platforms only (Stick Fight style). Thick ground stays solid.
+        const under = solidRects(m).some((r) =>
+          r.h <= 36 &&
+          f.x > r.x && f.x < r.x + r.w &&
+          f.y >= r.y - 2 && f.y <= r.y + 8
+        );
+        if (under) {
+          f.dropT = 0.2;
+          f.grounded = false;
+          f.vy = Math.max(f.vy, 140);
+        }
+      } else {
+        // Fast fall in air.
+        f.vy = Math.min(1400, f.vy + 2400 * dt);
+      }
     }
     if (inp.u && !f.jumpHeld) {
       if (f.grounded) {
         f.vy = JUMP;
         f.grounded = false;
         f.jumps = 1;
+        // Jumping while reeling from a hit snaps the drawn stick back toward pose
+        // so the fighter visibly launches instead of leaving a heap on the floor.
+        if (f.rag) f.rag.loose = Math.min(f.rag.loose, 0.35);
         m.events.push({ t: "jump" });
       } else if (f.jumps < 2) {
-        f.vy = JUMP * 0.88;
-        f.jumps = 2;
-        burst(m, f.x, f.y, "#8a7f6a", 5, 120);
+        // Knocked airborne with jumps==0 still gets a full jump, then one air jump.
+        // Previously the first press set jumps=2 and ate the double jump.
+        const airJump = f.jumps >= 1;
+        f.vy = airJump ? JUMP * 0.88 : JUMP;
+        f.jumps = airJump ? 2 : 1;
+        if (f.rag) f.rag.loose = Math.min(f.rag.loose, airJump ? 0.2 : 0.35);
+        if (airJump) burst(m, f.x, f.y, "#8a7f6a", 5, 120);
         m.events.push({ t: "jump" });
       }
     }
@@ -611,7 +635,7 @@ export function step(m, inputs, dt) {
     const prevFeet = f.y;
     const res = moveBox(m, f, PW, PH, dt);
     f.grounded = res.ground;
-    if (!f.grounded) {
+    if (!f.grounded && !(f.dropT > 0)) {
       const land = landOnPlanks(m, f, prevFeet, PW / 2);
       if (land) {
         f.y = land.surf;

@@ -339,8 +339,8 @@ function onlineSelfInput(f) {
 
 
 const CONTROLS = [
-  { id: "wasd", label: "WASD", detail: "A and D move, W jumps, S drops" },
-  { id: "arrows", label: "Arrow Keys", detail: "Left and Right move, Up jumps, Down drops" },
+  { id: "wasd", label: "WASD", detail: "A and D move, W jumps, S drops through / fast falls" },
+  { id: "arrows", label: "Arrow Keys", detail: "Left and Right move, Up jumps, Down drops through / fast falls" },
 ];
 
 function askControls(pending, code = "") {

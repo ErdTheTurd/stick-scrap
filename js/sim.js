@@ -110,6 +110,8 @@ function pickNextArena(m) {
 
 function spawnOrder(m, map) {
   const order = map.spawns.map((_, i) => i);
+  // Stats podium pedestals are colored by slot; keep each player on their own block.
+  if (map.stats) return order;
   for (let i = order.length - 1; i > 0; i--) {
     const j = Math.floor(m.rng() * (i + 1));
     [order[i], order[j]] = [order[j], order[i]];
@@ -215,7 +217,8 @@ function finishTravel(m) {
     const t = m.targets[i];
     Object.assign(f, freshFighter(i, t));
   });
-  m.round += 1;
+  // Stats is an interstitial, not a fight round.
+  if (!m.map?.stats) m.round += 1;
   m.targets = null;
   m.prevMap = null;
   m.prevProps = null;
@@ -279,21 +282,24 @@ function burst(m, x, y, color, n, speed = 260) {
   }
 }
 
-function kill(m, f, killer) {
+function kill(m, f, killer, cause) {
   if (!f.alive) return;
   f.alive = false;
   f.hp = 0;
   killRagdoll(f, f.lastKx || 0, f.lastKy || -200);
   burst(m, f.x, f.y - 30, COLORS[f.slot], 22, 380);
   m.events.push({ t: "die", slot: f.slot, killer });
-  const victim = m.players[f.slot];
-  if (victim) {
-    victim.deaths = (victim.deaths || 0) + 1;
-    if (killer == null || killer < 0) victim.falls = (victim.falls || 0) + 1;
-  }
-  if (killer != null && killer >= 0 && killer !== f.slot) {
-    const killerP = m.players[killer];
-    if (killerP) killerP.kills = (killerP.kills || 0) + 1;
+  // Stats podium is not a fight: punches and falls there must not change totals.
+  if (!m.map?.stats) {
+    const victim = m.players[f.slot];
+    if (victim) {
+      victim.deaths = (victim.deaths || 0) + 1;
+      if (cause === "fall") victim.falls = (victim.falls || 0) + 1;
+    }
+    if (killer != null && killer >= 0 && killer !== f.slot) {
+      const killerP = m.players[killer];
+      if (killerP) killerP.kills = (killerP.kills || 0) + 1;
+    }
   }
   if (f.weapon) {
     m.drops.push({ x: f.x, y: f.y - 30, vx: (m.rng() - 0.5) * 200, vy: -250, weapon: f.weapon, ammo: f.ammo, grounded: false, life: 14 });
@@ -382,7 +388,7 @@ function shoot(m, f, input) {
   f.cool = w.rate;
   f.ammo -= 1;
   const shooter = m.players[f.slot];
-  if (shooter) shooter.shots = (shooter.shots || 0) + w.pellets;
+  if (shooter && !m.map?.stats) shooter.shots = (shooter.shots || 0) + 1;
   const hx = f.x + Math.cos(f.aim) * 34;
   const hy = f.y - 38 + Math.sin(f.aim) * 34;
   for (let i = 0; i < w.pellets; i++) {
@@ -454,7 +460,7 @@ function tryPickup(m, f) {
       f.ammo = d.ammo;
       d.taken = true;
       const grabber = m.players[f.slot];
-      if (grabber) grabber.pickups = (grabber.pickups || 0) + 1;
+      if (grabber && !m.map?.stats) grabber.pickups = (grabber.pickups || 0) + 1;
       m.events.push({ t: "pickup", slot: f.slot });
       break;
     }
@@ -632,7 +638,19 @@ export function step(m, inputs, dt) {
       if (hz.type === "laser" && laserOn(hz, m.time) && overlap(f.x - PW / 2, f.y - PH, PW, PH, hz)) kill(m, f, -1);
       if (hz.type === "lava" && overlap(f.x - PW / 2, f.y - PH, PW, PH, hz)) kill(m, f, -1);
     }
-    if (f.y > H + 80 || f.x < -80 || f.x > W + 80) kill(m, f, -1);
+    if (f.y > H + 80 || f.x < -80 || f.x > W + 80) {
+      if (map.stats) {
+        // Keep the podium populated: put wanderers back on their colored block.
+        const s = map.spawns[f.slot % map.spawns.length];
+        f.x = s.x;
+        f.y = s.y;
+        f.vx = 0;
+        f.vy = 0;
+        f.grounded = false;
+      } else {
+        kill(m, f, -1, "fall");
+      }
+    }
   });
 
   // Bullets

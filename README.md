@@ -29,6 +29,7 @@ Play: https://erdtheturd.github.io/stick-scrap/
 
 - Esc returns to the menu or leaves a room.
 - M mutes sound.
+- `/` opens a local command box (WASD). Where `/` is a fire key (arrow scheme or Player 2), double-tap `/`, or use Ctrl+`/`. Try `/god-mode`.
 
 After 40 seconds in a round, water rises from the bottom so rounds can't stall.
 

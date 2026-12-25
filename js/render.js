@@ -593,6 +593,16 @@ export function drawStick(ctx, f, opts = {}) {
   ctx.fillStyle = f.hurt > 0 ? "#ffffff" : color;
   ctx.fill();
 
+  if (opts.god) {
+    ctx.beginPath();
+    ctx.arc(lean, headY, 18, 0, Math.PI * 2);
+    ctx.strokeStyle = "#f2c230";
+    ctx.lineWidth = 3;
+    ctx.setLineDash([5, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
   if (opts.crown) {
     ctx.fillStyle = "#f2c230";
     ctx.beginPath();
@@ -608,15 +618,23 @@ export function drawStick(ctx, f, opts = {}) {
   }
   ctx.restore();
 
-  if (opts.label) {
+  if (opts.label || opts.god) {
     ctx.save();
     ctx.font = `22px ${DISPLAY}`;
     ctx.textAlign = "center";
     ctx.lineWidth = 5;
     ctx.strokeStyle = "rgba(10,12,20,0.8)";
-    ctx.strokeText(opts.label, f.x, f.y - 84);
-    ctx.fillStyle = "#ffffff";
-    ctx.fillText(opts.label, f.x, f.y - 84);
+    const label = opts.label || "";
+    if (label) {
+      ctx.strokeText(label, f.x, f.y - 84);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(label, f.x, f.y - 84);
+    }
+    if (opts.god) {
+      ctx.strokeText("GOD", f.x, f.y - (label ? 108 : 84));
+      ctx.fillStyle = "#f2c230";
+      ctx.fillText("GOD", f.x, f.y - (label ? 108 : 84));
+    }
     ctx.restore();
   }
 }
@@ -671,6 +689,16 @@ export function drawRagdollStick(ctx, f, opts = {}) {
   ctx.fillStyle = f.alive && f.hurt > 0 ? "#ffffff" : color;
   ctx.fill();
 
+  if (opts.god && f.alive) {
+    ctx.beginPath();
+    ctx.arc(P[HEAD][0], P[HEAD][1], 19, 0, Math.PI * 2);
+    ctx.strokeStyle = "#f2c230";
+    ctx.lineWidth = 3;
+    ctx.setLineDash([5, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
   if (opts.crown && f.alive) {
     // crown sits on the head, tilted with the neck
     const a = Math.atan2(P[HEAD][1] - P[NECK][1], P[HEAD][0] - P[NECK][0]) + Math.PI / 2;
@@ -692,16 +720,24 @@ export function drawRagdollStick(ctx, f, opts = {}) {
   }
   ctx.restore();
 
-  if (opts.label && f.alive) {
+  if ((opts.label || opts.god) && f.alive) {
     const top = Math.min(P[HEAD][1], f.y - 70) - 22;
     ctx.save();
     ctx.font = `22px ${DISPLAY}`;
     ctx.textAlign = "center";
     ctx.lineWidth = 5;
     ctx.strokeStyle = "rgba(10,12,20,0.8)";
-    ctx.strokeText(opts.label, P[HEAD][0], top);
-    ctx.fillStyle = "#ffffff";
-    ctx.fillText(opts.label, P[HEAD][0], top);
+    if (opts.label) {
+      ctx.strokeText(opts.label, P[HEAD][0], top);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(opts.label, P[HEAD][0], top);
+    }
+    if (opts.god) {
+      const gy = top - (opts.label ? 24 : 0);
+      ctx.strokeText("GOD", P[HEAD][0], gy);
+      ctx.fillStyle = "#f2c230";
+      ctx.fillText("GOD", P[HEAD][0], gy);
+    }
     ctx.restore();
   }
 }
@@ -746,6 +782,14 @@ function hud(ctx, m, labels) {
     ctx.strokeText(name, x + 28, y + 2);
     ctx.fillStyle = "#ffffff";
     ctx.fillText(name, x + 28, y + 2);
+    if (p.godMode) {
+      const nw = ctx.measureText(name).width;
+      ctx.font = `18px ${DISPLAY}`;
+      ctx.strokeText("GOD", x + 34 + nw, y + 2);
+      ctx.fillStyle = "#f2c230";
+      ctx.fillText("GOD", x + 34 + nw, y + 2);
+      ctx.font = `24px ${DISPLAY}`;
+    }
     for (let w = 0; w < WINS_NEEDED; w++) {
       ctx.beginPath();
       ctx.arc(x + 32 + w * 17, y + 24, 5.5, 0, Math.PI * 2);
@@ -756,7 +800,7 @@ function hud(ctx, m, labels) {
     if (f && f.alive) {
       ctx.fillStyle = "rgba(0,0,0,0.45)";
       ctx.fillRect(x + 26, y + 37, 92, 7);
-      ctx.fillStyle = COLORS[i];
+      ctx.fillStyle = p.godMode ? "#f2c230" : COLORS[i];
       ctx.fillRect(x + 26, y + 37, 92 * Math.max(0, f.hp) / 100, 7);
       if (f.weapon) {
         ctx.font = `18px ${UI}`;
@@ -1101,7 +1145,11 @@ export function drawMatch(ctx, m, view = {}) {
   });
   m.fighters.forEach((f, i) => {
     if (!f.alive) return;
-    drawRagdollStick(ctx, f, { label: view.labels?.[i], crown: m.crown === i });
+    drawRagdollStick(ctx, f, {
+      label: view.labels?.[i],
+      crown: m.crown === i,
+      god: !!m.players?.[i]?.godMode,
+    });
   });
 
   for (const p of m.parts || []) {

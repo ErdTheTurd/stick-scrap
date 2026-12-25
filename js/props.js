@@ -16,7 +16,7 @@ export function buildProps(map) {
   for (const c of map.chains || []) {
     add("chain", { x: c.x, y: c.y, w: c.w, h: c.h, top: c.top, links: c.links.map((lx) => ({ x: lx, hp: c.hp, max: c.hp })), falling: false, vy: 0, gone: false });
   }
-  for (const s of map.steps || []) add("step", { x: s.x, y: s.y, w: s.w, h: s.h, t: -1, gone: false, vy: 0, shake: 0 });
+  for (const s of map.steps || []) add("step", { x: s.x, y: s.y, w: s.w, h: s.h, t: -1, gone: false, vy: 0, shake: 0, delay: s.delay ?? 0.9 });
   for (const mv of map.movers || []) add("mover", { x0: mv.x, y0: mv.y, x: mv.x, y: mv.y, w: mv.w, h: mv.h, dx: mv.dx, dy: mv.dy, period: mv.period, t: 0, pvx: 0, pvy: 0 });
   for (const s of map.spins || []) add("spin", { cx: s.cx, cy: s.cy, len: s.len, ang: s.ang || 0, speed: s.speed });
   for (const b of map.belts || []) add("belt", { x: b.x, y: b.y, w: b.w, h: b.h, speed: b.speed, scroll: 0 });
@@ -42,11 +42,13 @@ export function blinkAlpha(p) {
 // Axis-aligned solids that block players and bullets.
 export function solidBoxes(m) {
   const map = m.map;
-  const out = map.platforms.map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h, kind: "static" }));
+  const out = map.platforms
+    .filter((r) => !r.decor)
+    .map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h, kind: "static" }));
   for (const p of m.props || []) {
     if (p.kind === "crate") out.push(p);
     else if (p.kind === "chain" && !p.gone && !p.falling) out.push(p);
-    else if (p.kind === "step" && !p.gone && p.t < 0.9) out.push(p);
+    else if (p.kind === "step" && !p.gone && p.t < (p.delay ?? 0.9)) out.push(p);
     else if (p.kind === "mover") out.push(p);
     else if (p.kind === "belt") out.push(p);
     else if (p.kind === "ice" && !p.gone) out.push(p);
@@ -158,12 +160,13 @@ export function stepProps(m, dt) {
       }
     } else if (p.kind === "step") {
       if (p.gone) continue;
+      const delay = p.delay ?? 0.9;
       if (p.t < 0) {
         const stood = m.fighters.some((f) => f.alive && Math.abs(f.y - p.y) < 3 && f.x > p.x - 6 && f.x < p.x + p.w + 6);
         if (stood) p.t = 0;
       } else {
         p.t += dt;
-        if (p.t > 0.9) {
+        if (p.t > delay) {
           p.vy += G * 0.6 * dt;
           p.y += p.vy * dt;
           if (p.y > 900) p.gone = true;
@@ -338,7 +341,7 @@ export function bulletHitsProp(m, b) {
         p.av += along * (b.vy >= 0 ? 0.004 : -0.002);
         return { hit: true, color: "#8a7a66" };
       }
-    } else if (p.kind === "step" && !p.gone && p.t < 0.9) {
+    } else if (p.kind === "step" && !p.gone && p.t < (p.delay ?? 0.9)) {
       if (b.x > p.x && b.x < p.x + p.w && b.y > p.y && b.y < p.y + p.h) return { hit: true, color: "#d8c9a0" };
     } else if (p.kind === "mover" || p.kind === "sink" || (p.kind === "blink" && blinkOn(p)) || p.kind === "belt") {
       if (b.x > p.x && b.x < p.x + p.w && b.y > p.y && b.y < p.y + p.h) return { hit: true, color: "#5b5146" };

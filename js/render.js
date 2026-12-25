@@ -1,6 +1,6 @@
 import { MAPS, W, H } from "./maps.js";
 import { poseFor, HEAD, NECK, HIP, LEL, LH, REL, RH, LKN, LF, RKN, RF } from "./ragdoll.js";
-import { COLORS, COLOR_NAMES, WEAPONS, WINS_NEEDED, mapOf } from "./sim.js";
+import { COLORS, COLOR_NAMES, WEAPONS, WINS_NEEDED, mapOf, STATS_DURATION } from "./sim.js";
 import { blinkAlpha } from "./props.js";
 
 // Visual style follows the flat, painted look of stick-figure platform brawlers:
@@ -53,6 +53,13 @@ const THEMES = {
     lip: "#c8323c",
     lipH: 10,
     far: "#3b3528",
+  },
+  podium: {
+    sky: ["#0c1018", "#06080e"],
+    body: "#12151c",
+    lip: "#e8eef8",
+    lipH: 5,
+    far: "#0a0d14",
   },
 };
 
@@ -262,6 +269,13 @@ export function drawBackdrop(ctx, map, time = 0) {
     blob(ctx, 1160, 650, 160, "#a3242e");
     tree(ctx, 70, 720, 260, "#23221c");
     tree(ctx, 1210, 720, 240, "#23221c");
+  } else if (map.theme === "podium") {
+    stars(ctx, 40, 17, "#c8d2e8");
+    const g = ctx.createRadialGradient(W / 2, 220, 40, W / 2, 280, 520);
+    g.addColorStop(0, "rgba(255,255,255,0.06)");
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
   }
 }
 
@@ -284,6 +298,14 @@ function crateTile(ctx, x, y, s, th) {
 }
 
 function drawPlatform(ctx, r, th, map) {
+  if (r.decor) {
+    ctx.fillStyle = "rgba(18, 22, 32, 0.92)";
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.strokeStyle = "rgba(230, 236, 248, 0.18)";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(r.x + 4, r.y + 4, r.w - 8, r.h - 8);
+    return;
+  }
   if (map.theme === "crates") {
     const s = 50;
     ctx.save();
@@ -298,11 +320,16 @@ function drawPlatform(ctx, r, th, map) {
   }
   // Slabs look chunky: extend thin platforms downward visually.
   const vh = r.h < 40 && r.y + r.h < H - 4 ? Math.max(r.h, 34) : r.h;
-  ctx.fillStyle = th.body;
+  const tint = typeof r.tint === "number" ? COLORS[r.tint] : null;
+  ctx.fillStyle = tint || th.body;
   ctx.fillRect(r.x, r.y, r.w, vh);
+  if (tint) {
+    ctx.fillStyle = "rgba(0,0,0,0.28)";
+    ctx.fillRect(r.x, r.y + 10, r.w, vh - 10);
+  }
   r = { ...r, h: vh };
   if (th.lipH > 0) {
-    ctx.fillStyle = th.lip;
+    ctx.fillStyle = tint ? "#ffffff" : th.lip;
     if (map.theme === "snow") {
       // uneven snow cap
       ctx.beginPath();
@@ -742,22 +769,57 @@ function hud(ctx, m, labels) {
   ctx.restore();
 }
 
-function centerText(ctx, lines) {
+function wrapWords(ctx, text, maxW) {
+  const words = String(text).split(/\s+/);
+  const lines = [];
+  let cur = "";
+  for (const w of words) {
+    const next = cur ? `${cur} ${w}` : w;
+    if (cur && ctx.measureText(next).width > maxW) {
+      lines.push(cur);
+      cur = w;
+    } else cur = next;
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+function centerText(ctx, lines, startY = 170) {
   ctx.save();
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  let y = 170;
+  let y = startY;
   for (const l of lines) {
     ctx.font = l.font || `64px ${DISPLAY}`;
     ctx.lineWidth = 10;
     ctx.lineJoin = "round";
     ctx.strokeStyle = "rgba(8, 10, 16, 0.85)";
-    ctx.strokeText(l.text, W / 2, y);
-    ctx.fillStyle = l.color || "#ffffff";
-    ctx.fillText(l.text, W / 2, y);
-    y += l.gap || 66;
+    const chunks = l.wrap ? wrapWords(ctx, l.text, l.wrap) : [l.text];
+    for (const chunk of chunks) {
+      ctx.strokeText(chunk, W / 2, y);
+      ctx.fillStyle = l.color || "#ffffff";
+      ctx.fillText(chunk, W / 2, y);
+      y += l.gap || 66;
+    }
   }
   ctx.restore();
+}
+
+function drawFactoid(ctx, m) {
+  if (!m.factoid) return;
+  centerText(
+    ctx,
+    [
+      {
+        text: m.factoid,
+        font: `48px ${DISPLAY}`,
+        color: "#ffffff",
+        wrap: 1120,
+        gap: 52,
+      },
+    ],
+    120,
+  );
 }
 
 
@@ -883,12 +945,13 @@ export function drawProps(ctx, props, map, time) {
       ctx.fillRect(p.x, p.y, p.w, 6);
     } else if (p.kind === "step" && !p.gone) {
       const cracking = p.t >= 0;
+      const delay = p.delay ?? 0.9;
       ctx.save();
       if (cracking) ctx.translate(Math.sin(p.t * 60) * 2, 0);
-      ctx.globalAlpha = p.t > 0.9 ? Math.max(0, 1 - (p.t - 0.9)) : 1;
-      ctx.fillStyle = "#d9c48a";
+      ctx.globalAlpha = p.t > delay ? Math.max(0, 1 - (p.t - delay)) : 1;
+      ctx.fillStyle = delay < 0.35 ? "#c9b070" : "#d9c48a";
       ctx.fillRect(p.x, p.y, p.w, Math.max(p.h, 24));
-      ctx.fillStyle = "#f3e6b8";
+      ctx.fillStyle = delay < 0.35 ? "#efe0a4" : "#f3e6b8";
       ctx.fillRect(p.x, p.y, p.w, 5);
       if (cracking) {
         ctx.strokeStyle = "#6d5a32";
@@ -1064,16 +1127,40 @@ export function drawMatch(ctx, m, view = {}) {
   hud(ctx, m, view.hudNames || view.labels);
 
   if (m.phase === "intro") {
-    centerText(ctx, [
-      { text: `Round ${m.round}`, font: `84px ${DISPLAY}` },
-      { text: map.name, font: `38px ${DISPLAY}`, color: "#f2d27a" },
-      { text: m.phaseT > 0.6 ? "Ready..." : "FIGHT!", font: `70px ${DISPLAY}`, color: m.phaseT > 0.6 ? "#ffffff" : "#ff5a48" },
-    ]);
+    if (map.stats) {
+      centerText(ctx, [
+        { text: "STATS", font: `92px ${DISPLAY}`, color: "#ffffff" },
+        { text: "Take a breath", font: `36px ${DISPLAY}`, color: "#f2d27a" },
+      ]);
+    } else {
+      centerText(ctx, [
+        { text: `Round ${m.round}`, font: `84px ${DISPLAY}` },
+        { text: map.name, font: `38px ${DISPLAY}`, color: "#f2d27a" },
+        { text: m.phaseT > 0.6 ? "Ready..." : "FIGHT!", font: `70px ${DISPLAY}`, color: m.phaseT > 0.6 ? "#ffffff" : "#ff5a48" },
+      ]);
+    }
+  } else if (m.phase === "fight" && map.stats) {
+    drawFactoid(ctx, m);
+    const left = Math.max(0, Math.ceil(STATS_DURATION - (m.fightT || 0)));
+    if (left <= 3) {
+      ctx.save();
+      ctx.font = `28px ${UI}`;
+      ctx.textAlign = "center";
+      ctx.fillStyle = "rgba(255,255,255,0.55)";
+      ctx.fillText(`${left}`, W / 2, 64);
+      ctx.restore();
+    }
   } else if (m.phase === "over") {
-    const text = m.winner == null ? "Nobody wins that one" : `${winnerName(m, m.winner)} wins the round`;
-    centerText(ctx, [{ text, color: m.winner == null ? "#ffffff" : COLORS[m.winner], font: `76px ${DISPLAY}` }]);
+    const text = map.stats
+      ? "Back to the scrap"
+      : m.winner == null
+        ? "Nobody wins that one"
+        : `${winnerName(m, m.winner)} wins the round`;
+    centerText(ctx, [{ text, color: m.winner == null || map.stats ? "#ffffff" : COLORS[m.winner], font: `76px ${DISPLAY}` }]);
   } else if (m.phase === "travel") {
-    const text = m.winner == null ? "Next round" : `${winnerName(m, m.winner)} wins the round`;
+    const text = m.winner == null
+      ? (map.stats ? "Stats" : "Next round")
+      : `${winnerName(m, m.winner)} wins the round`;
     centerText(ctx, [{ text, color: m.winner == null ? "#ffffff" : COLORS[m.winner], font: `64px ${DISPLAY}` }]);
   } else if (m.phase === "done") {
     const lines = [{ text: `${winnerName(m, m.matchWinner)} wins the match!`, color: COLORS[m.matchWinner], font: `84px ${DISPLAY}` }];

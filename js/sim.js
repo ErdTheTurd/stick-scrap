@@ -7,6 +7,10 @@ import { buildProps, solidBoxes, planks, stepProps, pushCrates, landOnPlanks, bu
 export const COLORS = ["#d8452f", "#2f6fd8", "#e0b21c", "#2f9a4a"];
 export const COLOR_NAMES = ["Red", "Blue", "Yellow", "Green"];
 export const WINS_NEEDED = 5;
+// Stick Fight shows its podium about every 30 maps; Stick Scrap matches are
+// shorter (first to 5), so the stats level shows every few fight rounds.
+export const STATS_EVERY = 4;
+export const STATS_DURATION = 10;
 
 export const WEAPONS = {
   pistol: { name: "Pistol", ammo: 12, rate: 0.22, speed: 1250, dmg: 16, spread: 0.02, pellets: 1, kick: 260, recoil: 170 },
@@ -36,6 +40,10 @@ function mulberry(seed) {
   };
 }
 
+function blankStats() {
+  return { kills: 0, deaths: 0, falls: 0, shots: 0, pickups: 0 };
+}
+
 export function createMatch(players, seed = (Math.random() * 1e9) | 0) {
   const m = {
     seed,
@@ -45,6 +53,7 @@ export function createMatch(players, seed = (Math.random() * 1e9) | 0) {
       name: p.name || COLOR_NAMES[i],
       kind: p.kind, // "human" | "cpu"
       wins: 0,
+      ...blankStats(),
     })),
     round: 0,
     phase: "intro",
@@ -55,19 +64,54 @@ export function createMatch(players, seed = (Math.random() * 1e9) | 0) {
     matchWinner: null,
     events: [],
     time: 0,
+    fightsDone: 0,
+    wantStats: false,
+    factoid: null,
+    factoidT: 0,
   };
   startRound(m);
   return m;
 }
 
+export function playableMaps() {
+  return MAPS.map((map, i) => ({ map, i })).filter(({ map }) => !map.stats);
+}
+
+export function statsMapIndex() {
+  return MAPS.findIndex((map) => map.stats);
+}
+
 function pickMap(m) {
-  let next = Math.floor(m.rng() * MAPS.length);
-  if (next === m.mapIndex) next = (next + 1) % MAPS.length;
+  const pool = playableMaps().map(({ i }) => i);
+  if (!pool.length) return 0;
+  // Debug: window.__forceMap = "Glass Hop" forces the next arena once.
+  const forced = typeof globalThis !== "undefined" ? globalThis.__forceMap : null;
+  if (forced != null) {
+    const hit = MAPS.findIndex((map) => map.name === forced);
+    if (typeof globalThis !== "undefined") globalThis.__forceMap = null;
+    if (hit >= 0) return hit;
+  }
+  let next = pool[Math.floor(m.rng() * pool.length)];
+  if (next === m.mapIndex && pool.length > 1) {
+    const others = pool.filter((i) => i !== m.mapIndex);
+    next = others[Math.floor(m.rng() * others.length)];
+  }
   return next;
+}
+
+function pickNextArena(m) {
+  if (m.wantStats) {
+    m.wantStats = false;
+    const si = statsMapIndex();
+    if (si >= 0) return si;
+  }
+  return pickMap(m);
 }
 
 function spawnOrder(m, map) {
   const order = map.spawns.map((_, i) => i);
+  // Stats podium pedestals are colored by slot; keep each player on their own block.
+  if (map.stats) return order;
   for (let i = order.length - 1; i > 0; i--) {
     const j = Math.floor(m.rng() * (i + 1));
     [order[i], order[j]] = [order[j], order[i]];
@@ -120,16 +164,18 @@ function loadMap(m, index) {
 
 function startRound(m) {
   m.round += 1;
-  loadMap(m, pickMap(m));
+  loadMap(m, pickNextArena(m));
   const map = m.map;
   const order = spawnOrder(m, map);
   m.fighters = m.players.map((p, i) => freshFighter(i, map.spawns[order[i] % map.spawns.length]));
   m.targets = null;
   m.parts = [];
   m.phase = "intro";
-  m.phaseT = 2.0;
+  m.phaseT = map.stats ? 1.2 : 2.0;
   m.winner = null;
   m.prevMap = null;
+  m.factoid = null;
+  m.factoidT = 0;
   m.events.push({ t: "round", map: map.name });
 }
 
@@ -139,7 +185,7 @@ function beginTravel(m) {
   m.prevMap = m.mapIndex;
   m.prevProps = m.props;
   m.prevBarrels = m.barrels;
-  const next = pickMap(m);
+  const next = pickNextArena(m);
   loadMap(m, next);
   const order = spawnOrder(m, m.map);
   m.travelFrom = m.fighters.map((f) => ({ x: f.x, y: f.y }));
@@ -163,6 +209,7 @@ function beginTravel(m) {
   m.phase = "travel";
   m.phaseT = 2.6;
   m.travelDur = 2.6;
+  m.factoid = null;
 }
 
 function finishTravel(m) {
@@ -170,14 +217,17 @@ function finishTravel(m) {
     const t = m.targets[i];
     Object.assign(f, freshFighter(i, t));
   });
-  m.round += 1;
+  // Stats is an interstitial, not a fight round.
+  if (!m.map?.stats) m.round += 1;
   m.targets = null;
   m.prevMap = null;
   m.prevProps = null;
   m.parts = [];
   m.phase = "intro";
-  m.phaseT = 1.6;
+  m.phaseT = m.map.stats ? 1.2 : 1.6;
   m.winner = null;
+  m.factoid = null;
+  m.factoidT = 0;
   m.events.push({ t: "round", map: m.map.name });
 }
 
@@ -232,13 +282,32 @@ function burst(m, x, y, color, n, speed = 260) {
   }
 }
 
-function kill(m, f, killer) {
+function kill(m, f, killer, cause) {
   if (!f.alive) return;
+  // The podium is a movement break. A knockout puts the fighter back on their block.
+  if (m.map?.stats) {
+    const s = m.map.spawns[f.slot % m.map.spawns.length];
+    burst(m, f.x, f.y - 30, COLORS[f.slot], 10, 220);
+    Object.assign(f, freshFighter(f.slot, s));
+    return;
+  }
   f.alive = false;
   f.hp = 0;
   killRagdoll(f, f.lastKx || 0, f.lastKy || -200);
   burst(m, f.x, f.y - 30, COLORS[f.slot], 22, 380);
   m.events.push({ t: "die", slot: f.slot, killer });
+  // Stats podium is not a fight: punches and falls there must not change totals.
+  if (!m.map?.stats) {
+    const victim = m.players[f.slot];
+    if (victim) {
+      victim.deaths = (victim.deaths || 0) + 1;
+      if (cause === "fall") victim.falls = (victim.falls || 0) + 1;
+    }
+    if (killer != null && killer >= 0 && killer !== f.slot) {
+      const killerP = m.players[killer];
+      if (killerP) killerP.kills = (killerP.kills || 0) + 1;
+    }
+  }
   if (f.weapon) {
     m.drops.push({ x: f.x, y: f.y - 30, vx: (m.rng() - 0.5) * 200, vy: -250, weapon: f.weapon, ammo: f.ammo, grounded: false, life: 14 });
     f.weapon = null;
@@ -325,6 +394,8 @@ function shoot(m, f, input) {
   }
   f.cool = w.rate;
   f.ammo -= 1;
+  const shooter = m.players[f.slot];
+  if (shooter && !m.map?.stats) shooter.shots = (shooter.shots || 0) + 1;
   const hx = f.x + Math.cos(f.aim) * 34;
   const hy = f.y - 38 + Math.sin(f.aim) * 34;
   for (let i = 0; i < w.pellets; i++) {
@@ -395,6 +466,8 @@ function tryPickup(m, f) {
       f.weapon = d.weapon;
       f.ammo = d.ammo;
       d.taken = true;
+      const grabber = m.players[f.slot];
+      if (grabber && !m.map?.stats) grabber.pickups = (grabber.pickups || 0) + 1;
       m.events.push({ t: "pickup", slot: f.slot });
       break;
     }
@@ -485,7 +558,7 @@ export function step(m, inputs, dt) {
   stepProps(m, dt);
 
   m.dropTimer -= dt;
-  if (m.dropTimer <= 0) {
+  if (!map.stats && m.dropTimer <= 0) {
     spawnDrop(m);
     m.dropTimer = 2.6 + m.rng() * 2.2;
   }
@@ -572,7 +645,19 @@ export function step(m, inputs, dt) {
       if (hz.type === "laser" && laserOn(hz, m.time) && overlap(f.x - PW / 2, f.y - PH, PW, PH, hz)) kill(m, f, -1);
       if (hz.type === "lava" && overlap(f.x - PW / 2, f.y - PH, PW, PH, hz)) kill(m, f, -1);
     }
-    if (f.y > H + 80 || f.x < -80 || f.x > W + 80) kill(m, f, -1);
+    if (f.y > H + 80 || f.x < -80 || f.x > W + 80) {
+      if (map.stats) {
+        // Keep the podium populated: put wanderers back on their colored block.
+        const s = map.spawns[f.slot % map.spawns.length];
+        f.x = s.x;
+        f.y = s.y;
+        f.vx = 0;
+        f.vy = 0;
+        f.grounded = false;
+      } else {
+        kill(m, f, -1, "fall");
+      }
+    }
   });
 
   // Bullets
@@ -589,6 +674,7 @@ export function step(m, inputs, dt) {
         burst(m, b.x, b.y, propHit.color, 4, 140);
       }
       for (const r of dead ? [] : map.platforms) {
+        if (r.decor) continue;
         if (b.x > r.x && b.x < r.x + r.w && b.y > r.y && b.y < r.y + r.h) {
           dead = true;
           burst(m, b.x, b.y, "#5b5146", 3, 120);
@@ -644,6 +730,14 @@ export function step(m, inputs, dt) {
   }
   m.drops = m.drops.filter((d) => !d.taken && d.life > 0);
 
+  // Stats podium: no flood, no scoring — just mess around while factoids roll.
+  if (m.map?.stats) {
+    refreshFactoid(m, dt);
+    stepRagdolls(m, dt);
+    if (m.fightT >= STATS_DURATION) endStatsRound(m);
+    return;
+  }
+
   // Sudden death: after 40 seconds the arena floods from the bottom.
   if (m.fightT > 40) {
     const floodTop = H - (m.fightT - 40) * 22;
@@ -656,6 +750,7 @@ export function step(m, inputs, dt) {
   if (alive.length <= 1 && m.fighters.length > 1) {
     m.phase = "over";
     m.phaseT = 2.6;
+    noteFightFinished(m);
     if (alive.length === 1) {
       m.winner = alive[0].slot;
       m.crown = m.winner;
@@ -664,6 +759,7 @@ export function step(m, inputs, dt) {
       if (m.players[m.winner].wins >= WINS_NEEDED) {
         m.phase = "done";
         m.matchWinner = m.winner;
+        m.wantStats = false;
       }
     } else {
       m.winner = null;
@@ -673,11 +769,85 @@ export function step(m, inputs, dt) {
 }
 
 export function rematch(m) {
-  for (const p of m.players) p.wins = 0;
+  for (const p of m.players) {
+    p.wins = 0;
+    Object.assign(p, blankStats());
+  }
   m.matchWinner = null;
   m.crown = null;
   m.round = 0;
+  m.fightsDone = 0;
+  m.wantStats = false;
+  m.factoid = null;
+  m.factoidT = 0;
   startRound(m);
+}
+
+function playerLabel(m, slot) {
+  return (m.players[slot]?.name || COLOR_NAMES[slot] || "Someone").toUpperCase();
+}
+
+// Stick Fight style: one loud all-caps factoid about a notable player.
+export function buildFactoids(m) {
+  const lines = [];
+  const add = (text) => {
+    if (text) lines.push(text);
+  };
+  const ranked = (key) =>
+    [...m.players]
+      .map((p, i) => ({ i, v: p[key] || 0, name: playerLabel(m, i) }))
+      .sort((a, b) => b.v - a.v);
+
+  const kills = ranked("kills");
+  const falls = ranked("falls");
+  const deaths = ranked("deaths");
+  const shots = ranked("shots");
+  const pickups = ranked("pickups");
+  const wins = ranked("wins");
+
+  if (kills[0]?.v > 0) add(`${kills[0].name} HAS ${kills[0].v} KILL${kills[0].v === 1 ? "" : "S"}. WATCH OUT!`);
+  if (falls[0]?.v > 0) add(`${falls[0].name} HAS FALLEN OFF THE MAP ${falls[0].v} TIME${falls[0].v === 1 ? "" : "S"}. GET BETTER ${falls[0].name}!`);
+  if (shots[0]?.v > 0) add(`DONT GET INTO A FIRE FIGHT WITH ${shots[0].name} THEY HAVE FIRED ${shots[0].v} SHOTS`);
+  if (pickups[0]?.v > 0) add(`${pickups[0].name} GRABBED THE MOST WEAPONS (${pickups[0].v})`);
+  if (deaths[0]?.v > 0) add(`${deaths[0].name} HAS DIED ${deaths[0].v} TIME${deaths[0].v === 1 ? "" : "S"}`);
+  if (wins[0]?.v > 0) add(`${wins[0].name} LEADS WITH ${wins[0].v} ROUND WIN${wins[0].v === 1 ? "" : "S"}`);
+  if (kills.length > 1 && kills[kills.length - 1].v === 0 && kills[0].v > 0) {
+    add(`${kills[kills.length - 1].name} STILL HAS ZERO KILLS`);
+  }
+  if (!lines.length) {
+    add("STATS SO FAR... NOTHING TO BRAG ABOUT YET");
+    add("KEEP FIGHTING");
+  }
+  return lines;
+}
+
+function refreshFactoid(m, dt) {
+  m.factoidT = (m.factoidT || 0) - dt;
+  if (m.factoidT > 0 && m.factoid) return;
+  const lines = buildFactoids(m);
+  if (!lines.length) {
+    m.factoid = null;
+    return;
+  }
+  let next = lines[Math.floor(m.rng() * lines.length)];
+  if (lines.length > 1 && next === m.factoid) {
+    next = lines[(lines.indexOf(next) + 1) % lines.length];
+  }
+  m.factoid = next;
+  m.factoidT = 2.6;
+}
+
+function endStatsRound(m) {
+  m.phase = "over";
+  m.phaseT = 1.1;
+  m.winner = null;
+  m.events.push({ t: "draw" });
+}
+
+function noteFightFinished(m) {
+  if (m.map?.stats) return;
+  m.fightsDone = (m.fightsDone || 0) + 1;
+  if (m.fightsDone > 0 && m.fightsDone % STATS_EVERY === 0) m.wantStats = true;
 }
 
 function packPrev(m) {
@@ -710,6 +880,10 @@ export function snapshot(m) {
     pmProps: m.prevProps ? packPrev(m) : null,
     mw: m.matchWinner,
     sc: m.players.map((p) => p.wins),
+    st: m.players.map((p) => [p.kills || 0, p.deaths || 0, p.falls || 0, p.shots || 0, p.pickups || 0]),
+    fd: m.fightsDone || 0,
+    ws: m.wantStats ? 1 : 0,
+    fo: m.factoid || null,
     kd: m.players.map((p) => [p.name, p.kind]),
     f: m.fighters.map((f) => [r1(f.x), r1(f.y), r1(f.vx), r1(f.vy), f.face, r2(f.aim), Math.max(0, Math.round(f.hp)), f.alive ? 1 : 0, f.weapon || 0, f.ammo, r2(f.swing), r2(f.hurt), r2(f.walk), f.grounded ? 1 : 0, f.punchSide, packRagdoll(f), r2(f.charge || 0), f.charging ? 1 : 0, f.punchKind ?? 1]),
     b: m.bullets.map((b) => [r1(b.x), r1(b.y), Math.round(b.vx), Math.round(b.vy)]),
@@ -734,7 +908,23 @@ export function fromSnapshot(s, prev) {
   m.travelFrom = s.tf ? s.tf.map((a) => ({ x: a[0], y: a[1] })) : null;
   m.targets = s.tg ? s.tg.map((a) => ({ x: a[0], y: a[1] })) : null;
   m.matchWinner = s.mw;
-  m.players = s.kd.map((k, i) => ({ slot: i, name: k[0], kind: k[1], wins: s.sc[i] }));
+  m.fightsDone = s.fd || 0;
+  m.wantStats = !!s.ws;
+  m.factoid = s.fo || null;
+  m.players = s.kd.map((k, i) => {
+    const st = (s.st && s.st[i]) || [0, 0, 0, 0, 0];
+    return {
+      slot: i,
+      name: k[0],
+      kind: k[1],
+      wins: s.sc[i],
+      kills: st[0] || 0,
+      deaths: st[1] || 0,
+      falls: st[2] || 0,
+      shots: st[3] || 0,
+      pickups: st[4] || 0,
+    };
+  });
   m.fighters = s.f.map((a, i) => ({
     slot: i, x: a[0], y: a[1], vx: a[2], vy: a[3], face: a[4], aim: a[5], hp: a[6], alive: !!a[7],
     weapon: a[8] || null, ammo: a[9], swing: a[10], hurt: a[11], walk: a[12], grounded: !!a[13], punchSide: a[14],
@@ -747,9 +937,9 @@ export function fromSnapshot(s, prev) {
   m.map = map;
   unpackProps(m, s.pp);
   if (m.prevMap != null && s.pmProps) {
-    const prev = { props: null, map: MAPS[m.prevMap] };
-    unpackProps(prev, s.pmProps);
-    m.prevProps = prev.props;
+    const prevMap = { props: null, map: MAPS[m.prevMap] };
+    unpackProps(prevMap, s.pmProps);
+    m.prevProps = prevMap.props;
   }
   m.barrels = map.barrels.map((b, i) => ({ id: i, x: b.x, y: b.y, alive: !!s.br[i] }));
   m.parts = m.parts || [];

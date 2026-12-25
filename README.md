@@ -32,6 +32,8 @@ Play: https://erdtheturd.github.io/stick-scrap/
 
 After 40 seconds in a round, water rises from the bottom so rounds can't stall.
 
+Every few fight rounds, a Stick Fight–style **Stats** podium appears: colored blocks for each player and loud factoids (kills, falls, shots fired, weapons grabbed, wins). It shows in local and online play, then carries everyone into the next fight without awarding a round.
+
 ## Run locally
 
 ```bash

@@ -5,7 +5,8 @@
 //   crates:  movable wooden blocks, pushed by players and knocked by bullets
 //   beams:   balance beams that tilt toward the side people stand on
 //   chains:  platforms hung from chains; shooting a chain drops the platform
-//   steps:   one-time-step blocks that crumble shortly after someone lands on them
+//   steps:   one-time-step blocks that crumble after someone lands on them
+//            (optional delay, seconds; default 0.9 — use ~0.08 for insta-break)
 //   movers:  platforms that slide back and forth or up and down
 //   spins:   platforms that rotate
 //   belts:   treadmills that carry whoever stands on them
@@ -257,5 +258,95 @@ export const MAPS = [
     hazards: [],
     barrels: [{ x: 640, y: 640 }],
     spawns: [{ x: 120, y: 640 }, { x: 1160, y: 640 }, { x: 640, y: 200 }, { x: 640, y: 640 }],
+  },
+  {
+    // No solid floor: a field of one-time-stand pads that shatter almost instantly.
+    // Spawn pads hold a beat so the round can start; everything else is glass.
+    name: "Glass Hop",
+    theme: "cave",
+    platforms: [],
+    steps: [
+      // Spawn pads — long enough to land the intro, then gone.
+      { x: 80, y: 520, w: 150, h: 22, delay: 1.35 },
+      { x: 1050, y: 520, w: 150, h: 22, delay: 1.35 },
+      { x: 360, y: 360, w: 140, h: 22, delay: 1.2 },
+      { x: 780, y: 360, w: 140, h: 22, delay: 1.2 },
+      // Mid grid of insta-break tiles.
+      { x: 40, y: 620, w: 100, h: 20, delay: 0.08 }, { x: 160, y: 620, w: 100, h: 20, delay: 0.1 },
+      { x: 280, y: 620, w: 100, h: 20, delay: 0.08 }, { x: 400, y: 620, w: 100, h: 20, delay: 0.12 },
+      { x: 520, y: 620, w: 100, h: 20, delay: 0.08 }, { x: 640, y: 620, w: 100, h: 20, delay: 0.1 },
+      { x: 760, y: 620, w: 100, h: 20, delay: 0.08 }, { x: 880, y: 620, w: 100, h: 20, delay: 0.12 },
+      { x: 1000, y: 620, w: 100, h: 20, delay: 0.08 }, { x: 1120, y: 620, w: 100, h: 20, delay: 0.1 },
+      { x: 100, y: 450, w: 90, h: 20, delay: 0.1 }, { x: 240, y: 450, w: 90, h: 20, delay: 0.08 },
+      { x: 540, y: 450, w: 90, h: 20, delay: 0.12 }, { x: 680, y: 450, w: 90, h: 20, delay: 0.08 },
+      { x: 920, y: 450, w: 90, h: 20, delay: 0.1 }, { x: 1060, y: 450, w: 90, h: 20, delay: 0.08 },
+      { x: 180, y: 300, w: 90, h: 20, delay: 0.08 }, { x: 320, y: 280, w: 90, h: 20, delay: 0.1 },
+      { x: 560, y: 260, w: 100, h: 20, delay: 0.08 }, { x: 720, y: 280, w: 90, h: 20, delay: 0.1 },
+      { x: 900, y: 300, w: 90, h: 20, delay: 0.08 }, { x: 1040, y: 280, w: 90, h: 20, delay: 0.12 },
+      { x: 60, y: 180, w: 110, h: 20, delay: 0.1 }, { x: 250, y: 160, w: 100, h: 20, delay: 0.08 },
+      { x: 480, y: 140, w: 120, h: 20, delay: 0.12 }, { x: 700, y: 140, w: 120, h: 20, delay: 0.08 },
+      { x: 920, y: 160, w: 100, h: 20, delay: 0.1 }, { x: 1100, y: 180, w: 110, h: 20, delay: 0.08 },
+      { x: 400, y: 540, w: 90, h: 20, delay: 0.08 }, { x: 790, y: 540, w: 90, h: 20, delay: 0.1 },
+    ],
+    hazards: [{ type: "spikes", x: 0, y: 704, w: 1280, h: 16 }],
+    barrels: [],
+    spawns: [{ x: 155, y: 520 }, { x: 1125, y: 520 }, { x: 430, y: 360 }, { x: 850, y: 360 }],
+  },
+  {
+    // Footing keeps vanishing: short blinks and glass pads, no safe floor.
+    name: "Fall Apart",
+    theme: "saws",
+    platforms: [],
+    steps: [
+      { x: 60, y: 560, w: 160, h: 22, delay: 1.4 },
+      { x: 1060, y: 560, w: 160, h: 22, delay: 1.4 },
+      { x: 540, y: 480, w: 200, h: 22, delay: 1.1 },
+      { x: 200, y: 400, w: 120, h: 20, delay: 0.12 },
+      { x: 960, y: 400, w: 120, h: 20, delay: 0.12 },
+      { x: 420, y: 320, w: 100, h: 20, delay: 0.08 },
+      { x: 760, y: 320, w: 100, h: 20, delay: 0.08 },
+      { x: 100, y: 240, w: 110, h: 20, delay: 0.1 },
+      { x: 1070, y: 240, w: 110, h: 20, delay: 0.1 },
+      { x: 560, y: 200, w: 160, h: 20, delay: 0.15 },
+      { x: 340, y: 580, w: 90, h: 20, delay: 0.08 },
+      { x: 850, y: 580, w: 90, h: 20, delay: 0.08 },
+      { x: 40, y: 420, w: 80, h: 20, delay: 0.06 },
+      { x: 1160, y: 420, w: 80, h: 20, delay: 0.06 },
+    ],
+    blinks: [
+      { x: 280, y: 500, w: 160, h: 22, period: 2.4, off: 1.1, phase: 0 },
+      { x: 840, y: 500, w: 160, h: 22, period: 2.4, off: 1.1, phase: 1.2 },
+      { x: 480, y: 380, w: 140, h: 22, period: 2.0, off: 1.0, phase: 0.4 },
+      { x: 660, y: 380, w: 140, h: 22, period: 2.0, off: 1.0, phase: 1.4 },
+      { x: 220, y: 280, w: 150, h: 22, period: 2.6, off: 1.3, phase: 0.8 },
+      { x: 910, y: 280, w: 150, h: 22, period: 2.6, off: 1.3, phase: 2.0 },
+      { x: 520, y: 140, w: 240, h: 22, period: 3.0, off: 1.4, phase: 0.2 },
+      { x: 380, y: 220, w: 120, h: 22, period: 1.8, off: 0.9, phase: 0.5 },
+      { x: 780, y: 220, w: 120, h: 22, period: 1.8, off: 0.9, phase: 1.4 },
+    ],
+    hazards: [{ type: "spikes", x: 0, y: 704, w: 1280, h: 16 }],
+    barrels: [],
+    spawns: [{ x: 140, y: 560 }, { x: 1140, y: 560 }, { x: 640, y: 480 }, { x: 200, y: 560 }],
+  },
+  {
+    // Stick Fight–style stats podium: four colored blocks, factoids in the middle.
+    // Never picked by the randomizer; inserted between fights every few rounds.
+    name: "Stats",
+    theme: "podium",
+    stats: true,
+    platforms: [
+      P(100, 500, 200, 220, { tint: 0 }),
+      P(360, 500, 200, 220, { tint: 1 }),
+      P(720, 500, 200, 220, { tint: 2 }),
+      P(980, 500, 200, 220, { tint: 3 }),
+      // Decorative dark frames above, like Stick Fight's podium backdrop.
+      P(180, 160, 140, 90, { decor: true }),
+      P(420, 120, 160, 100, { decor: true }),
+      P(700, 120, 160, 100, { decor: true }),
+      P(980, 160, 140, 90, { decor: true }),
+    ],
+    hazards: [],
+    barrels: [],
+    spawns: [{ x: 200, y: 500 }, { x: 460, y: 500 }, { x: 820, y: 500 }, { x: 1080, y: 500 }],
   },
 ];

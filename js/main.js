@@ -813,5 +813,6 @@ Promise.all([document.fonts.load("40px 'Bangers'"), document.fonts.load("24px 'L
   .catch(() => {})
   .finally(() => requestAnimationFrame(frame));
 
-// Debug hook for testing.
+// Debug hooks for testing (force next arena with window.__forceMap = "Glass Hop").
 window.__stick = game;
+window.__forceMap = null;

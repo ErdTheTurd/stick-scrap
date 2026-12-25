@@ -284,6 +284,13 @@ function burst(m, x, y, color, n, speed = 260) {
 
 function kill(m, f, killer, cause) {
   if (!f.alive) return;
+  // The podium is a movement break. A knockout puts the fighter back on their block.
+  if (m.map?.stats) {
+    const s = m.map.spawns[f.slot % m.map.spawns.length];
+    burst(m, f.x, f.y - 30, COLORS[f.slot], 10, 220);
+    Object.assign(f, freshFighter(f.slot, s));
+    return;
+  }
   f.alive = false;
   f.hp = 0;
   killRagdoll(f, f.lastKx || 0, f.lastKy || -200);

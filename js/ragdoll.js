@@ -190,9 +190,8 @@ function pushOffTorso(p, a, b, minD, side, mass = 1) {
   }
   // Prefer pushing extremities sideways/out, not launching them upward.
   if (ny < -0.35) {
-    const len = Math.hypot(nx, Math.max(0, ny)) || 1;
-    nx = (nx / len) * Math.sign(nx || side);
-    ny = Math.max(0, ny) / len;
+    nx = Math.sign(nx || side);
+    ny = 0;
   }
   const push = (minD - hit.d) * (0.55 / Math.max(0.45, mass));
   p.x += nx * push;

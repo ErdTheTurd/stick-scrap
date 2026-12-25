@@ -1,6 +1,13 @@
 // Headless settle check: drop a corpse onto a floor and report limb heights.
 import { makeRagdoll, killRagdoll, stepRagdoll, HEAD, NECK, HIP, LEL, LH, REL, RH, LKN, LF, RKN, RF } from "../js/ragdoll.js";
 
+// Deterministic spin so the check does not flake on Math.random().
+let seed = 0xC0FFEE;
+Math.random = () => {
+  seed = (seed * 1664525 + 1013904223) >>> 0;
+  return seed / 0x100000000;
+};
+
 const floorY = 500;
 const rects = [{ x: 40, y: floorY, w: 1200, h: 40 }];
 const wall = [{ x: 40, y: floorY, w: 1200, h: 40 }, { x: 120, y: 200, w: 24, h: 300 }];
@@ -61,29 +68,20 @@ function run(label, rects, x, y, kx, ky, frames = 240) {
   return { stickingUp, sank, spanX, spanY, maxAbove, rest: f.rag.rest || 0, drift: hx - x, hipX: hx, hipY: hy };
 }
 
-// Run each case a few times — kill spin is random.
-function bestOf(label, rects, x, y, kx, ky, frames, n = 5) {
-  let best = null;
-  for (let i = 0; i < n; i++) {
-    const r = run(`${label} #${i + 1}`, rects, x, y, kx, ky, frames);
-    if (!best || (r.rest > best.rest && Math.abs(r.drift) < Math.abs(best.drift) + 80)) best = r;
-    if (r.rest >= 0.5 && r.stickingUp.length === 0 && r.sank.length === 0 && Math.abs(r.drift) < 250) {
-      return r;
-    }
-  }
-  return best;
-}
-
-const a = bestOf("flat floor", rects, 480, 360, 200, -320);
-const b = bestOf("platform edge", edge, 500, 360, 10, -60, 360);
-const c = bestOf("against wall", wall, 200, 360, -40, -220, 300);
+const a = run("flat floor", rects, 480, 360, 200, -320);
+const b = run("platform edge", edge, 500, 360, 10, -60, 360);
+const c = run("against wall", wall, 200, 360, -40, -220, 300);
 
 const bad = [...a.stickingUp, ...b.stickingUp, ...c.stickingUp, ...a.sank, ...c.sank];
 if (a.rest < 0.5) bad.push("flat-not-resting");
 if (a.spanX < 36) bad.push("flat-blob");
 if (Math.abs(a.drift) > 220) bad.push(`flat-skated:${a.drift.toFixed(0)}`);
-if (b.hipY > edge[0].y + 60) console.log("(edge: body left platform — check manually)");
-else if (b.rest < 0.15) bad.push("edge-not-resting");
+// Edge may drape on the pad or fall to the lower floor — both OK. Fail only if
+// the body never rests or falls into the void below the arena floor.
+if (b.hipY > floorY + 80) bad.push("edge-void");
+else if (b.rest < 0.5) bad.push("edge-not-resting");
+if (c.rest < 0.5) bad.push("wall-not-resting");
+if (Math.abs(c.drift) > 280) bad.push(`wall-skated:${c.drift.toFixed(0)}`);
 if (bad.length) {
   console.error("\nFAIL settle quality", bad);
   process.exit(1);

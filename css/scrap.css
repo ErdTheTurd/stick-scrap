@@ -16,6 +16,7 @@ html, body {
   overflow: hidden;
 }
 #app {
+  position: relative;
   height: 100%;
   display: flex;
   align-items: center;
@@ -28,4 +29,44 @@ html, body {
   background: #0b1a33;
   cursor: default;
   outline: none;
+}
+
+.cmd-bar {
+  position: absolute;
+  left: 50%;
+  bottom: max(12%, calc(50% - min(100vh, calc(100vw * 9 / 16)) * 0.38));
+  transform: translateX(-50%);
+  width: min(520px, 86vw);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px 14px;
+  background: linear-gradient(180deg, #f4ead4 0%, #e6d7b8 100%);
+  border: 3px solid #1a2233;
+  box-shadow: 0 10px 0 rgba(10, 14, 24, 0.45);
+  z-index: 5;
+}
+.cmd-bar[hidden] {
+  display: none !important;
+}
+.cmd-label {
+  font-family: "Lilita One", sans-serif;
+  font-size: 14px;
+  letter-spacing: 0.04em;
+  color: rgba(20, 24, 36, 0.7);
+}
+.cmd-input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 2px solid #1a2233;
+  background: #fff8e8;
+  color: #141820;
+  font-family: "Lilita One", sans-serif;
+  font-size: 28px;
+  padding: 8px 12px;
+  outline: none;
+}
+.cmd-input:focus {
+  border-color: #c89214;
+  box-shadow: 0 0 0 2px rgba(255, 210, 63, 0.55);
 }

@@ -227,12 +227,14 @@ function collidePoint(p, rects, radius, bounce, friction) {
         const tx = vx - vn * nx;
         const ty = vy - vn * ny;
         // Floor contacts dump horizontal speed hard — heavy corpses shouldn't skate.
-        const slideKeep = onFloor ? (1 - Math.min(0.96, fr + 0.2)) : (1 - fr);
-        p.px = p.x - tx * slideKeep + vn * nx * bo;
-        p.py = p.y - ty * (onFloor ? 0.08 : (1 - fr)) + vn * ny * bo;
+        // First impact (fast into the floor) kills almost all slide.
+        const impact = onFloor && vn < -1.2;
+        const slideKeep = onFloor ? (impact ? 0.08 : (1 - Math.min(0.97, fr + 0.25))) : (1 - fr);
+        p.px = p.x - tx * slideKeep + vn * nx * (impact ? bo * 0.4 : bo);
+        p.py = p.y - ty * (onFloor ? 0.05 : (1 - fr)) + vn * ny * (impact ? bo * 0.4 : bo);
       } else if (onFloor) {
         // Already resting: kill residual slide so heavy bodies stop on platforms.
-        p.px = p.x - vx * 0.12;
+        p.px = p.x - vx * 0.08;
         p.py = p.y;
       }
     } else {
@@ -265,22 +267,23 @@ function collidePoint(p, rects, radius, bounce, friction) {
 
 export function hitRagdoll(f, kx, ky) {
   if (!f.rag) return;
-  f.rag.loose = Math.min(1, f.rag.loose + 1.05 + Math.hypot(kx, ky) / 750);
+  f.rag.loose = Math.min(1, f.rag.loose + 1.15 + Math.hypot(kx, ky) / 650);
   f.rag.rest = 0;
   const s = 1 / 60;
   // Heavy torso takes the hit; light limbs lag and whip, which reads as weight.
   for (const i of [HIP, NECK, HEAD]) {
     const inv = 1 / MASS[i];
-    f.rag.p[i].px -= kx * s * 0.95 * inv;
-    f.rag.p[i].py -= ky * s * 0.95 * inv;
+    f.rag.p[i].px -= kx * s * 1.1 * inv;
+    f.rag.p[i].py -= ky * s * 1.1 * inv;
   }
   for (const i of [LEL, LH, REL, RH, LKN, LF, RKN, RF]) {
     const inv = 1 / MASS[i];
-    f.rag.p[i].px += kx * s * 0.55 * inv;
-    f.rag.p[i].py += ky * s * 0.3 * inv;
+    // Opposite lag so extremities whip behind the torso.
+    f.rag.p[i].px += kx * s * 0.75 * inv;
+    f.rag.p[i].py += ky * s * 0.4 * inv;
   }
-  f.rag.p[HEAD].px -= kx * s * 0.55;
-  f.rag.p[HEAD].py -= (ky - 120) * s * 0.4;
+  f.rag.p[HEAD].px -= kx * s * 0.7;
+  f.rag.p[HEAD].py -= (ky - 160) * s * 0.5;
 }
 
 export function killRagdoll(f, kx = 0, ky = -200) {
@@ -294,12 +297,15 @@ export function killRagdoll(f, kx = 0, ky = -200) {
   f.rag.p.forEach((p, i) => {
     const inv = 1 / MASS[i];
     // Heavier torso keeps death knockback; extremities trail into the tumble.
-    p.px -= (kx * 0.5 + f.vx * 0.7) * s * (0.55 + 0.45 * inv);
-    p.py -= (ky * 0.48 + f.vy * 0.5 - 70) * s * (0.55 + 0.45 * inv);
+    // Cap inherited run speed so corpses tumble nearby instead of skating off-stage.
+    const inheritX = Math.max(-260, Math.min(260, kx * 0.45 + f.vx * 0.5));
+    const inheritY = ky * 0.45 + f.vy * 0.45 - 80;
+    p.px -= inheritX * s * (0.55 + 0.45 * inv);
+    p.py -= inheritY * s * (0.55 + 0.45 * inv);
     const rx = p.x - hip.x;
     const ry = p.y - hip.y;
-    p.px += ry * spin * s * 0.014 * inv;
-    p.py -= rx * spin * s * 0.014 * inv;
+    p.px += ry * spin * s * 0.012 * inv;
+    p.py -= rx * spin * s * 0.012 * inv;
     if (i === HEAD) p.py -= 55 * s;
   });
 }
@@ -366,11 +372,13 @@ function sagIfResting(rag, rects) {
   }
 
   // Extremities that are still in the air sag down under their own light mass.
+  // Knees/elbows get an extra tug so they don't sit peaked above a flat body.
   for (const i of [LEL, LH, REL, RH, LKN, LF, RKN, RF]) {
     const p = rag.p[i];
     if (p.grounded) continue;
     if (p.y >= base - 1) continue;
-    const fall = (base - 1 - p.y) * k * (0.9 / MASS[i]);
+    const jointBoost = (i === LKN || i === RKN || i === LEL || i === REL) ? 1.45 : 1;
+    const fall = (base - 1 - p.y) * k * (0.95 / MASS[i]) * jointBoost;
     p.y += fall;
     p.py += fall * 0.85;
   }
@@ -443,17 +451,18 @@ export function stepRagdoll(f, rects, dt, planks = []) {
   for (let s = 0; s < steps; s++) {
     const dead = !f.alive || rag.dead;
     // Hits stay floppy longer so the weight of limbs is visible.
-    rag.loose = Math.max(0, rag.loose - h * (dead ? 0.15 : 0.28));
+    rag.loose = Math.max(0, rag.loose - h * (dead ? 0.12 : 0.16));
     const pose = dead ? null : poseFor(f);
     for (let i = 0; i < N; i++) {
       const p = rag.p[i];
       // Dead bodies keep more momentum; light limbs damp a bit more than the torso.
+      // Alive+loose: less air damp so the flop carries.
       const damp = dead
         ? (p.grounded ? 0.94 : 0.992 - 0.008 / MASS[i])
-        : 0.968;
+        : (rag.loose > 0.2 ? 0.985 : 0.968);
       let vx = (p.x - p.px) * damp;
       let vy = (p.y - p.py) * damp;
-      const maxV = dead ? (36 + 4 * MASS[i]) : 24;
+      const maxV = dead ? (36 + 4 * MASS[i]) : (rag.loose > 0.2 ? 30 : 24);
       vx = Math.max(-maxV, Math.min(maxV, vx));
       vy = Math.max(-maxV, Math.min(maxV, vy));
       p.px = p.x; p.py = p.y;
@@ -461,30 +470,30 @@ export function stepRagdoll(f, rects, dt, planks = []) {
       // Full gravity when dead; alive limbs sag more while loose from a hit.
       const gScale = dead
         ? 1.05 + 0.12 * MASS[i]
-        : 0.28 + rag.loose * 0.55 + (0.08 / MASS[i]);
+        : 0.22 + rag.loose * 0.75 + (0.1 / MASS[i]);
       p.y += vy + G * h * h * gScale;
     }
     if (!dead) {
       // Limbs follow loosely so running and hits swing them. While loose from a
       // hit, the whole body (including hips) tracks the pose much less so the
       // mass can flop instead of snapping upright.
-      const follow = 1 - rag.loose * 0.9;
+      const follow = Math.pow(1 - rag.loose, 1.6);
       for (let i = 0; i < N; i++) {
         const p = rag.p[i];
-        let k = 0.09 * follow;
-        if ((f.charging || f.swing > 0) && !f.weapon) k = Math.max(k, 0.72 * (0.35 + 0.65 * follow));
-        if (i === HIP) k = 0.18 + 0.42 * follow;
-        else if (i === NECK) k = 0.08 + 0.32 * follow;
-        else if (i === HEAD) k = 0.04 + 0.1 * follow;
-        else if (i === LF || i === RF) k = (f.grounded ? 0.16 : 0.07) * follow;
-        else k *= 0.85 / MASS[i]; // light limbs trail harder
+        let k = 0.08 * follow;
+        if ((f.charging || f.swing > 0) && !f.weapon) k = Math.max(k, 0.72 * (0.25 + 0.75 * follow));
+        if (i === HIP) k = 0.12 + 0.48 * follow;
+        else if (i === NECK) k = 0.05 + 0.3 * follow;
+        else if (i === HEAD) k = 0.03 + 0.1 * follow;
+        else if (i === LF || i === RF) k = (f.grounded ? 0.14 : 0.06) * follow;
+        else k *= 0.75 / MASS[i]; // light limbs trail harder
         p.x += (pose[i][0] - p.x) * k;
         p.y += (pose[i][1] - p.y) * k;
       }
       // Extra hip lock only when not reeling from a hit.
-      if (rag.loose < 0.35) {
+      if (rag.loose < 0.25) {
         const hip = rag.p[HIP];
-        const hk = 0.55 * (1 - rag.loose);
+        const hk = 0.6 * (1 - rag.loose);
         hip.x += (pose[HIP][0] - hip.x) * hk;
         hip.y += (pose[HIP][1] - hip.y) * hk;
       }
@@ -496,11 +505,20 @@ export function stepRagdoll(f, rects, dt, planks = []) {
       }
       minDist(rag.p[HEAD], rag.p[HIP], 30, MASS[HEAD], MASS[HIP]);
       minDist(rag.p[LH], rag.p[RH], 5, MASS[LH], MASS[RH]);
-      // Dead: allow nearly straight limbs so corpses can lie flat.
-      keepBend(rag.p[NECK], rag.p[LEL], rag.p[LH], rag.bends.lel, dead ? 1.4 : 1.2);
-      keepBend(rag.p[NECK], rag.p[REL], rag.p[RH], rag.bends.rel, dead ? 1.4 : 1.2);
-      keepBend(rag.p[HIP], rag.p[LKN], rag.p[LF], rag.bends.lkn, dead ? 1.8 : 1.6);
-      keepBend(rag.p[HIP], rag.p[RKN], rag.p[RF], rag.bends.rkn, dead ? 1.8 : 1.6);
+      // Alive: soft natural bends. Dead: only a tiny anti-fold while tumbling;
+      // once resting, turn bends off so knees/elbows can lie flat instead of
+      // peaking upward off the floor.
+      if (!dead) {
+        keepBend(rag.p[NECK], rag.p[LEL], rag.p[LH], rag.bends.lel, 1.2);
+        keepBend(rag.p[NECK], rag.p[REL], rag.p[RH], rag.bends.rel, 1.2);
+        keepBend(rag.p[HIP], rag.p[LKN], rag.p[LF], rag.bends.lkn, 1.6);
+        keepBend(rag.p[HIP], rag.p[RKN], rag.p[RF], rag.bends.rkn, 1.6);
+      } else if ((rag.rest || 0) < 0.35) {
+        keepBend(rag.p[NECK], rag.p[LEL], rag.p[LH], rag.bends.lel, 0.8);
+        keepBend(rag.p[NECK], rag.p[REL], rag.p[RH], rag.bends.rel, 0.8);
+        keepBend(rag.p[HIP], rag.p[LKN], rag.p[LF], rag.bends.lkn, 1.0);
+        keepBend(rag.p[HIP], rag.p[RKN], rag.p[RF], rag.bends.rkn, 1.0);
+      }
       if (dead) {
         // Soft anti-collapse only — strong enough to avoid a ball, weak enough to sprawl.
         minDist(rag.p[NECK], rag.p[LH], 14, MASS[NECK], MASS[LH]);
@@ -545,15 +563,16 @@ export function stepRagdoll(f, rects, dt, planks = []) {
         collidePoint(p, rects, i === HEAD ? 12 : 4.5, 0.05, 0.78);
         for (const plank of planks) collidePlank(p, plank, i === HEAD ? 12 : 5);
       }
-      // Once several points are planted, dump leftover body slide so the corpse
-      // feels heavy and stays on platforms instead of skating off.
+      // Any planted contact dumps slide across the whole body — heavy corpses
+      // should stop on platforms instead of skating away after a bounce.
       const planted = rag.p.reduce((n, p) => n + (p.grounded ? 1 : 0), 0);
-      if (planted >= 3) {
+      if (planted >= 1) {
+        const stick = planted >= 3 ? 0.22 : planted >= 2 ? 0.4 : 0.62;
         for (const p of rag.p) {
           const vx = p.x - p.px;
           const vy = p.y - p.py;
-          p.px = p.x - vx * 0.35;
-          p.py = p.y - vy * 0.2;
+          p.px = p.x - vx * stick;
+          p.py = p.y - vy * (planted >= 2 ? 0.25 : 0.55);
         }
       }
     }

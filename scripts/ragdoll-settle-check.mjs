@@ -2,9 +2,9 @@
 import { makeRagdoll, killRagdoll, stepRagdoll, HEAD, NECK, HIP, LEL, LH, REL, RH, LKN, LF, RKN, RF } from "../js/ragdoll.js";
 
 const floorY = 500;
-const rects = [{ x: 100, y: floorY, w: 800, h: 40 }];
-const wall = [{ x: 100, y: floorY, w: 800, h: 40 }, { x: 100, y: 200, w: 24, h: 300 }];
-const edge = [{ x: 400, y: floorY - 80, w: 160, h: 24 }];
+const rects = [{ x: 40, y: floorY, w: 1200, h: 40 }];
+const wall = [{ x: 40, y: floorY, w: 1200, h: 40 }, { x: 120, y: 200, w: 24, h: 300 }];
+const edge = [{ x: 420, y: floorY - 80, w: 200, h: 24 }, { x: 40, y: floorY, w: 1200, h: 40 }];
 
 function fighter(x, y) {
   return {
@@ -43,7 +43,12 @@ function run(label, rects, x, y, kx, ky, frames = 240) {
     const row = `${names[i].padEnd(4)} y=${p.y.toFixed(1)} aboveFloor=${above.toFixed(1)} g=${p.grounded ? 1 : 0}`;
     console.log(row);
     if ([LH, RH, LF, RF, LKN, RKN, LEL, REL].includes(i) && above > 28) stickingUp.push(names[i]);
-    if (above < -8) sank.push(names[i]);
+    // Only count sink when the point is over the floor platform, not hanging in air.
+    let overFloor = false;
+    for (const r of rects) {
+      if (p.x >= r.x - 2 && p.x <= r.x + r.w + 2 && Math.abs(r.y - base) < 2) overFloor = true;
+    }
+    if (overFloor && above < -8) sank.push(names[i]);
   }
   const spanX = Math.max(...f.rag.p.map((p) => p.x)) - Math.min(...f.rag.p.map((p) => p.x));
   const spanY = Math.max(...f.rag.p.map((p) => p.y)) - Math.min(...f.rag.p.map((p) => p.y));

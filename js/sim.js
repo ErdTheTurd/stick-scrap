@@ -53,6 +53,7 @@ export function createMatch(players, seed = (Math.random() * 1e9) | 0) {
       name: p.name || COLOR_NAMES[i],
       kind: p.kind, // "human" | "cpu"
       wins: 0,
+      godMode: !!p.godMode,
       ...blankStats(),
     })),
     round: 0,
@@ -284,8 +285,18 @@ function burst(m, x, y, color, n, speed = 260) {
   }
 }
 
+function isGod(m, f) {
+  return !!(m.players?.[f.slot]?.godMode);
+}
+
+function godStrike(m, slot, dmg, kx, ky) {
+  if (!m.players?.[slot]?.godMode) return { dmg, kx, ky };
+  return { dmg: dmg * 2.5, kx: kx * 1.6, ky: ky * 1.6 };
+}
+
 function kill(m, f, killer, cause) {
   if (!f.alive) return;
+  if (isGod(m, f)) return;
   // The podium is a movement break. A knockout puts the fighter back on their block.
   if (m.map?.stats) {
     const s = m.map.spawns[f.slot % m.map.spawns.length];
@@ -318,6 +329,13 @@ function kill(m, f, killer, cause) {
 
 function damage(m, f, amount, kx, ky, from) {
   if (!f.alive) return;
+  if (isGod(m, f)) {
+    // God mode: no health loss and no death. A light shove still reads as a hit.
+    f.vx += kx * 0.35;
+    f.vy += ky * 0.35;
+    hitRagdoll(f, kx * 0.25, ky * 0.25);
+    return;
+  }
   f.hp -= amount;
   f.hurt = 0.18;
   f.vx += kx;
@@ -362,7 +380,8 @@ function releasePunch(m, f, charge) {
     const dx = o.x - f.x;
     const dy = (o.y - 32) - f.y;
     if (Math.abs(dx) < spec.reach && dy < spec.low + 28 && dy > spec.high - 28 && Math.sign(dx || dir) === dir) {
-      damage(m, o, spec.dmg, dir * spec.kx, spec.ky, f.slot);
+      const hit = godStrike(m, f.slot, spec.dmg, dir * spec.kx, spec.ky);
+      damage(m, o, hit.dmg, hit.kx, hit.ky, f.slot);
     }
   }
   hitBarrelsMelee(m, f, dir, 6 + kind * 4);
@@ -387,7 +406,8 @@ function shoot(m, f, input) {
       const dx = o.x - f.x;
       const dy = o.y - 30 - (f.y - 34);
       if (Math.abs(dx) < reach && Math.abs(dy) < 60 && Math.sign(dx || dir) === dir) {
-        damage(m, o, w.dmg, dir * w.kick, -w.kick * 0.45, f.slot);
+        const hit = godStrike(m, f.slot, w.dmg, dir * w.kick, -w.kick * 0.45);
+        damage(m, o, hit.dmg, hit.kx, hit.ky, f.slot);
       }
     }
     hitBarrelsMelee(m, f, dir, 40);
@@ -400,6 +420,7 @@ function shoot(m, f, input) {
   if (shooter && !m.map?.stats) shooter.shots = (shooter.shots || 0) + 1;
   const hx = f.x + Math.cos(f.aim) * 34;
   const hy = f.y - 38 + Math.sin(f.aim) * 34;
+  const pellet = godStrike(m, f.slot, w.dmg, w.kick, 0);
   for (let i = 0; i < w.pellets; i++) {
     const a = f.aim + (m.rng() - 0.5) * 2 * w.spread;
     m.bullets.push({
@@ -407,8 +428,8 @@ function shoot(m, f, input) {
       y: hy,
       vx: Math.cos(a) * w.speed,
       vy: Math.sin(a) * w.speed,
-      dmg: w.dmg,
-      kick: w.kick,
+      dmg: pellet.dmg,
+      kick: pellet.kx,
       owner: f.slot,
       life: 1.6,
     });
@@ -449,7 +470,8 @@ function explode(m, b, from) {
     const d = Math.hypot(dx, dy);
     if (d < 150) {
       const k = 1 - d / 170;
-      damage(m, o, 70 * k + 10, (dx / (d || 1)) * 900 * k, (dy / (d || 1)) * 700 * k - 300, from);
+      const hit = godStrike(m, from, 70 * k + 10, (dx / (d || 1)) * 900 * k, (dy / (d || 1)) * 700 * k - 300);
+      damage(m, o, hit.dmg, hit.kx, hit.ky, from);
     }
   }
   for (const o of m.barrels) {
@@ -567,6 +589,7 @@ export function step(m, inputs, dt) {
 
   m.fighters.forEach((f, i) => {
     if (!f.alive) return;
+    if (isGod(m, f)) f.hp = 100;
     const inp = inputs[i] || {};
     f.cool = Math.max(0, f.cool - dt);
     f.swing = Math.max(0, f.swing - dt);
@@ -909,6 +932,7 @@ export function snapshot(m) {
     ws: m.wantStats ? 1 : 0,
     fo: m.factoid || null,
     kd: m.players.map((p) => [p.name, p.kind]),
+    gd: m.players.map((p) => (p.godMode ? 1 : 0)),
     f: m.fighters.map((f) => [r1(f.x), r1(f.y), r1(f.vx), r1(f.vy), f.face, r2(f.aim), Math.max(0, Math.round(f.hp)), f.alive ? 1 : 0, f.weapon || 0, f.ammo, r2(f.swing), r2(f.hurt), r2(f.walk), f.grounded ? 1 : 0, f.punchSide, packRagdoll(f), r2(f.charge || 0), f.charging ? 1 : 0, f.punchKind ?? 1]),
     b: m.bullets.map((b) => [r1(b.x), r1(b.y), Math.round(b.vx), Math.round(b.vy)]),
     d: m.drops.map((d) => [r1(d.x), r1(d.y), d.weapon, r2(d.life)]),
@@ -942,6 +966,7 @@ export function fromSnapshot(s, prev) {
       name: k[0],
       kind: k[1],
       wins: s.sc[i],
+      godMode: !!(s.gd && s.gd[i]),
       kills: st[0] || 0,
       deaths: st[1] || 0,
       falls: st[2] || 0,

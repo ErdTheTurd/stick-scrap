@@ -11,6 +11,10 @@
   <body>
     <main id="app">
       <canvas id="view" width="1280" height="720" aria-label="Stick Scrap game"></canvas>
+      <div id="cmd-bar" class="cmd-bar" hidden>
+        <label class="cmd-label" for="cmd-input">Command</label>
+        <input id="cmd-input" class="cmd-input" type="text" autocomplete="off" spellcheck="false" maxlength="48" />
+      </div>
     </main>
     <script type="module" src="./js/main.js"></script>
   </body>

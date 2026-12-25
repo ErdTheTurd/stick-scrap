@@ -21,7 +21,171 @@ fitCanvas();
 const keys = new Set();
 const pressed = new Set();
 let typed = "";
+let lastSlashDown = 0;
+const cmdBar = document.getElementById("cmd-bar");
+const cmdInput = document.getElementById("cmd-input");
+let cmdOpen = false;
+let cmdSlot = 0;
+
+function slashIsFireKey() {
+  // Slash shoots for arrow-scheme self and for local Player 2.
+  if (game.screen !== "play") return false;
+  if (game.mode === "local") return true;
+  if (game.scheme === "arrows") return true;
+  return false;
+}
+
+function canOpenCommandBar() {
+  if (cmdOpen) return false;
+  if (game.screen === "nick") return false;
+  if (game.screen === "menu" && game.joining) return false;
+  return game.screen === "menu" || game.screen === "controls" || game.screen === "lobby" || game.screen === "play";
+}
+
+function defaultCmdSlot() {
+  if (game.mode === "guest") return game.mySlot || 0;
+  return 0;
+}
+
+function openCommandBar(slot) {
+  if (!canOpenCommandBar() && !cmdOpen) return;
+  cmdOpen = true;
+  cmdSlot = slot ?? defaultCmdSlot();
+  keys.delete("Slash");
+  pressed.delete("Slash");
+  cmdBar.hidden = false;
+  cmdInput.value = "/";
+  // Delay focus so the opening "/" key is not typed twice (Torpedo Riptide pattern).
+  setTimeout(() => {
+    if (!cmdOpen) return;
+    cmdInput.focus();
+    const n = cmdInput.value.length;
+    cmdInput.setSelectionRange(n, n);
+  }, 0);
+}
+
+function closeCommandBar() {
+  if (!cmdOpen) return;
+  cmdOpen = false;
+  cmdBar.hidden = true;
+  cmdInput.blur();
+  canvas.focus();
+}
+
+function parseGodModeArgs(args, current) {
+  const a = args[0];
+  if (a === undefined || a === "toggle") return !current;
+  if (a === "on" || a === "1" || a === "true") return true;
+  if (a === "off" || a === "0" || a === "false") return false;
+  return null;
+}
+
+function currentGodForSlot(slot) {
+  if (game.mode === "local") return !!(game.localGod && game.localGod[slot]);
+  if (game.mode === "guest") return !!game.myGodMode;
+  return !!game.myGodMode;
+}
+
+function setGodMode(slot, on) {
+  const s = Math.max(0, slot | 0);
+  if (game.mode === "local") {
+    if (!game.localGod) game.localGod = [false, false];
+    game.localGod[s] = on;
+    if (game.match?.players?.[s]) game.match.players[s].godMode = on;
+  } else if (game.mode === "guest") {
+    game.myGodMode = on;
+    if (game.net) game.net.send({ type: "god", on: !!on });
+    if (game.guestMatch?.players?.[game.mySlot]) game.guestMatch.players[game.mySlot].godMode = on;
+  } else {
+    // solo or host (slot 0), or menu before a match
+    game.myGodMode = on;
+    const m = game.match;
+    if (m?.players?.[0]) m.players[0].godMode = on;
+  }
+  notice(on ? "God mode on" : "God mode off", 2.4);
+}
+
+function syncLocalGodFlags(m) {
+  if (!m?.players) return;
+  if (game.mode === "local") {
+    if (!game.localGod) game.localGod = [false, false];
+    m.players.forEach((p, i) => {
+      if (p.kind === "human") p.godMode = !!game.localGod[i];
+    });
+  } else if (game.mode === "solo" || game.mode === "host") {
+    if (m.players[0]) m.players[0].godMode = !!game.myGodMode;
+  }
+}
+
+function runCommand(raw) {
+  const text = String(raw || "").trim().replace(/^\/+/, "").trim();
+  if (!text) {
+    closeCommandBar();
+    return;
+  }
+  const [cmd = "", ...args] = text.toLowerCase().split(/\s+/);
+  if (cmd === "god-mode" || cmd === "godmode" || cmd === "god") {
+    const cur = currentGodForSlot(cmdSlot);
+    const next = parseGodModeArgs(args, cur);
+    closeCommandBar();
+    if (next === null) {
+      notice("Use /god-mode, /god-mode on, or /god-mode off", 2.8);
+      return;
+    }
+    setGodMode(cmdSlot, next);
+    return;
+  }
+  closeCommandBar();
+  notice("Unknown command", 2);
+}
+
+cmdInput.addEventListener("keydown", (e) => {
+  e.stopPropagation();
+  if (e.key === "Escape") {
+    e.preventDefault();
+    closeCommandBar();
+    return;
+  }
+  if (e.key === "Enter") {
+    e.preventDefault();
+    runCommand(cmdInput.value);
+  }
+});
+cmdInput.addEventListener("keyup", (e) => e.stopPropagation());
+cmdBar.addEventListener("mousedown", (e) => e.stopPropagation());
+
 window.addEventListener("keydown", (e) => {
+  if (cmdOpen) return;
+  const t = e.target;
+  if (t && (t === cmdInput || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+
+  // Ctrl+/ or Cmd+/ always opens the command box (never steals Slash-as-fire).
+  if ((e.ctrlKey || e.metaKey) && (e.key === "/" || e.code === "Slash")) {
+    if (canOpenCommandBar()) {
+      e.preventDefault();
+      openCommandBar(defaultCmdSlot());
+    }
+    return;
+  }
+
+  if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && canOpenCommandBar()) {
+    if (!slashIsFireKey()) {
+      // WASD schemes: Slash is free, so / opens the box like Torpedo Riptide.
+      e.preventDefault();
+      openCommandBar(defaultCmdSlot());
+      return;
+    }
+    // Arrow scheme / local P2: Slash still shoots. Double-tap / opens the box.
+    const now = performance.now();
+    if (now - lastSlashDown < 280) {
+      e.preventDefault();
+      lastSlashDown = 0;
+      openCommandBar(game.mode === "local" ? 1 : defaultCmdSlot());
+      return;
+    }
+    lastSlashDown = now;
+  }
+
   if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "Slash"].includes(e.code)) e.preventDefault();
   if (!keys.has(e.code)) pressed.add(e.code);
   keys.add(e.code);
@@ -29,7 +193,10 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "Backspace") typed += "\b";
   sound.unlock();
 });
-window.addEventListener("keyup", (e) => keys.delete(e.code));
+window.addEventListener("keyup", (e) => {
+  if (cmdOpen) return;
+  keys.delete(e.code);
+});
 window.addEventListener("blur", () => keys.clear());
 
 const mouse = { x: W / 2, y: H / 2, down: false, clicked: false };
@@ -139,6 +306,9 @@ const game = {
   noticeT: 0,
   fillCpu: true,
   lobbySel: 0,
+  myGodMode: false,
+  localGod: [false, false],
+  guestGod: new Map(),
 };
 
 const MENU = [
@@ -165,6 +335,7 @@ function startLocal(mode) {
   game.mode = mode;
   game.screen = "play";
   game.match = createMatch(localPlayers(mode));
+  syncLocalGodFlags(game.match);
   game.cpuMem = {};
   game.labels = mode === "solo" ? ["P1", "", ""] : ["P1", "P2"];
 }
@@ -178,6 +349,7 @@ function leaveAll() {
   game.guestMatch = null;
   game.joining = false;
   game.joinCode = "";
+  game.guestGod.clear();
 }
 
 async function createOnline() {
@@ -242,6 +414,12 @@ function hostMessage(msg) {
   if (msg.type === "input" && game.screen === "play") {
     const slot = hostSlots().get(msg.from);
     if (slot) game.guestInputs.set(slot, msg.inp);
+  } else if (msg.type === "god") {
+    game.guestGod.set(msg.from, !!msg.on);
+    const slot = hostSlots().get(msg.from);
+    if (slot && game.match?.players?.[slot]) {
+      game.match.players[slot].godMode = !!msg.on;
+    }
   }
 }
 
@@ -279,6 +457,11 @@ function startOnlineMatch() {
   if (game.fillCpu) while (players.length < 4 && players.length < 3) players.push({ kind: "cpu", name: "Computer" });
   if (players.length < 2) players.push({ kind: "cpu", name: "Computer" });
   game.match = createMatch(players);
+  syncLocalGodFlags(game.match);
+  for (const [id, on] of game.guestGod) {
+    const slot = slots.get(id);
+    if (slot && game.match.players[slot]) game.match.players[slot].godMode = !!on;
+  }
   game.cpuMem = {};
   game.slotOf = slots;
   game.guestInputs.clear();
@@ -666,6 +849,8 @@ let sendTimer = 0;
 let snapTimer = 0;
 
 function updatePlay(dt) {
+  if (cmdOpen) return;
+
   if (wasPressed("Escape")) {
     if (game.mode === "host" && game.net) game.net.send({ type: "lobby" });
     if (game.mode === "host" || game.mode === "guest") leaveAll();
@@ -693,6 +878,7 @@ function updatePlay(dt) {
 
   const m = game.match;
   if (!m) return;
+  syncLocalGodFlags(m);
   const inputs = [];
   m.fighters.forEach((f, i) => {
     const p = m.players[i];
@@ -775,6 +961,7 @@ function drawPlay() {
     ctx.fillText(hint + "     Esc: menu", W / 2, 112);
   }
   ctx.restore();
+  drawNotice();
 }
 
 // ---------- loop ----------
@@ -784,15 +971,36 @@ function frame(now) {
   last = now;
   if (dt > 0.05) dt = 0.05;
   typed = typed;
-  if (wasPressed("KeyM") && game.screen !== "menu") sound.on = !sound.on;
-  if (game.screen === "menu" && !game.joining && wasPressed("KeyM")) sound.on = !sound.on;
+  if (!cmdOpen) {
+    if (wasPressed("KeyM") && game.screen !== "menu") sound.on = !sound.on;
+    if (game.screen === "menu" && !game.joining && wasPressed("KeyM")) sound.on = !sound.on;
+  }
   game.noticeT -= dt;
 
-  if (game.screen === "menu") updateMenu(dt);
-  else if (game.screen === "controls") updateControls();
-  else if (game.screen === "nick") updateNickname();
-  else if (game.screen === "lobby") updateLobby();
-  else if (game.screen === "play") updatePlay(dt);
+  if (!cmdOpen) {
+    if (game.screen === "menu") updateMenu(dt);
+    else if (game.screen === "controls") updateControls();
+    else if (game.screen === "nick") updateNickname();
+    else if (game.screen === "lobby") updateLobby();
+    else if (game.screen === "play") updatePlay(dt);
+  } else if (game.screen === "play") {
+    // Keep the match drawing while the local command box is open; freeze local input.
+    if (game.mode === "guest") {
+      tickParts(game.guestMatch || { parts: [] }, dt);
+    } else if (game.match) {
+      syncLocalGodFlags(game.match);
+      const idle = game.match.fighters.map(() => ({}));
+      step(game.match, idle, dt);
+      for (const ev of game.match.events) sound.event(ev);
+      if (game.mode === "host" && game.net) {
+        snapTimer += dt;
+        if (snapTimer >= 1 / 25) {
+          snapTimer = 0;
+          game.net.send({ type: "snap", s: snapshot(game.match) });
+        }
+      }
+    }
+  }
 
   const dpr = canvas.width / W;
   ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);

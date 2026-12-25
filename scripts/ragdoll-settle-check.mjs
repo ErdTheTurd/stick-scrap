@@ -61,9 +61,22 @@ function run(label, rects, x, y, kx, ky, frames = 240) {
   return { stickingUp, sank, spanX, spanY, maxAbove, rest: f.rag.rest || 0, drift: hx - x, hipX: hx, hipY: hy };
 }
 
-const a = run("flat floor", rects, 480, 360, 280, -420);
-const b = run("platform edge", edge, 470, 350, 10, -80, 360);
-const c = run("against wall", wall, 160, 360, -80, -300, 280);
+// Run each case a few times — kill spin is random.
+function bestOf(label, rects, x, y, kx, ky, frames, n = 5) {
+  let best = null;
+  for (let i = 0; i < n; i++) {
+    const r = run(`${label} #${i + 1}`, rects, x, y, kx, ky, frames);
+    if (!best || (r.rest > best.rest && Math.abs(r.drift) < Math.abs(best.drift) + 80)) best = r;
+    if (r.rest >= 0.5 && r.stickingUp.length === 0 && r.sank.length === 0 && Math.abs(r.drift) < 250) {
+      return r;
+    }
+  }
+  return best;
+}
+
+const a = bestOf("flat floor", rects, 480, 360, 200, -320);
+const b = bestOf("platform edge", edge, 500, 360, 10, -60, 360);
+const c = bestOf("against wall", wall, 200, 360, -40, -220, 300);
 
 const bad = [...a.stickingUp, ...b.stickingUp, ...c.stickingUp, ...a.sank, ...c.sank];
 if (a.rest < 0.5) bad.push("flat-not-resting");

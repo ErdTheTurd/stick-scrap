@@ -639,12 +639,12 @@ export function step(m, inputs, dt) {
         // so the fighter visibly launches instead of leaving a heap on the floor.
         if (f.rag) f.rag.loose = Math.min(f.rag.loose, 0.35);
         m.events.push({ t: "jump" });
-      } else if (f.jumps < 2) {
-        // Knocked airborne with jumps==0 still gets a full jump, then one air jump.
-        // Previously the first press set jumps=2 and ate the double jump.
+      } else {
+        // Unlimited air jumps; edge-triggered via jumpHeld (hold does not spam).
+        // Knocked airborne with jumps==0 still gets a full first jump.
         const airJump = f.jumps >= 1;
         f.vy = airJump ? JUMP * 0.88 : JUMP;
-        f.jumps = airJump ? 2 : 1;
+        f.jumps = (f.jumps || 0) + 1;
         if (f.rag) f.rag.loose = Math.min(f.rag.loose, airJump ? 0.2 : 0.35);
         if (airJump) burst(m, f.x, f.y, "#8a7f6a", 5, 120);
         m.events.push({ t: "jump" });

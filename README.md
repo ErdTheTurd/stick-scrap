@@ -14,14 +14,14 @@ Play: https://erdtheturd.github.io/stick-scrap/
 
 **Player 1 (and solo / online)**
 
-- A / D move, W jump. Press W again in the air for a double jump.
+- A / D move, W jumps (Up also jumps in solo and online play). Press jump again in the air any number of times.
 - Mouse aims (solo and online). In the 2-player keyboard mode, shots go the way you face; hold W without moving to aim up.
 - F, Space, or click to shoot, or punch if you have no weapon.
 - Walk over a dropped weapon to pick it up.
 
 **Player 2 (same keyboard)**
 
-- Left / Right move, Up jump (twice for a double jump).
+- Left / Right move, Up jump (press again in the air any number of times).
 - / , Enter, or Right Shift to shoot or punch.
 - Shots go the way you face; hold Up without moving to aim up.
 

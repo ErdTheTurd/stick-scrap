@@ -8,11 +8,15 @@ function assert(cond, msg) {
   }
 }
 
-function fightMatch() {
-  const m = createMatch([
-    { kind: "human", name: "You" },
-    { kind: "cpu", name: "Computer" },
-  ]);
+function fightMatch(players) {
+  // Woods Clearing: outer spawns sit on open pillars with no ceiling overhead.
+  globalThis.__forceMap = "Woods Clearing";
+  const m = createMatch(
+    players || [
+      { kind: "human", name: "You" },
+      { kind: "cpu", name: "Computer" },
+    ]
+  );
   m.phase = "fight";
   m.phaseT = 0;
   return m;
@@ -49,6 +53,7 @@ function empty() {
     const yBefore = you.y;
     const vyBefore = you.vy;
     step(m, [{ ...empty(), u: true }, empty()], 1 / 60);
+    assert(you.alive, `air jump ${n + 1} left the arena (y=${you.y})`);
     assert(you.vy < vyBefore && you.vy < 0, `air jump ${n + 1} did not boost up (vy ${vyBefore} -> ${you.vy})`);
     assert(you.y <= yBefore + 2, `air jump ${n + 1} should not drop (y ${yBefore} -> ${you.y})`);
     ys.push(you.y);
@@ -79,6 +84,31 @@ function empty() {
   // Still airborne from that one jump; vy should have risen toward gravity (less negative / more positive).
   assert(you.vy > vyAfterPress, "held jump should not keep resetting vy upward");
   console.log("ok: holding jump does not spam air jumps");
+}
+
+{
+  const m = fightMatch([
+    { kind: "human", name: "A" },
+    { kind: "human", name: "B" },
+  ]);
+  for (const f of m.fighters) {
+    f.grounded = true;
+    f.vy = 0;
+  }
+  // Mash jump every other frame: without a top bound this climbs forever past the flood.
+  let ended = false;
+  for (let i = 0; i < 60 * 20; i++) {
+    const press = (i % 2) === 0;
+    const inp = { ...empty(), u: press };
+    step(m, [inp, { ...inp }], 1 / 60);
+    if (m.phase !== "fight") {
+      ended = true;
+      break;
+    }
+  }
+  assert(ended, "mash-jumping above the arena should still end the round");
+  assert(m.fighters.every((f) => !f.alive || f.y >= -80), "survivors should not stay above the top bound");
+  console.log("ok: climbing off the top still ends the round");
 }
 
 console.log("\nAll infinite-air-jump checks passed.");

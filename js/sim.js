@@ -692,7 +692,9 @@ export function step(m, inputs, dt) {
       if (hz.type === "laser" && laserOn(hz, m.time) && overlap(f.x - PW / 2, f.y - PH, PW, PH, hz)) kill(m, f, -1);
       if (hz.type === "lava" && overlap(f.x - PW / 2, f.y - PH, PW, PH, hz)) kill(m, f, -1);
     }
-    if (f.y > H + 80 || f.x < -80 || f.x > W + 80) {
+    // Leave the arena on any side and you are out — including above the top,
+    // so unlimited air jumps cannot keep a round from ending.
+    if (f.y > H + 80 || f.y < -80 || f.x < -80 || f.x > W + 80) {
       if (map.stats) {
         // Keep the podium populated: put wanderers back on their colored block.
         const s = map.spawns[f.slot % map.spawns.length];

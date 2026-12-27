@@ -32,6 +32,16 @@ function fightMatch() {
 }
 
 {
+  const m = createMatch([{ kind: "human", name: "You" }, { kind: "cpu", name: "Computer" }]);
+  m.players[0].kills = 2;
+  m.players[0].wins = 1;
+  const lines = buildFactoids(m);
+  assert(lines.some((l) => /YOU HAVE \d+ KILL/.test(l)), `you-have: ${lines.join(" | ")}`);
+  assert(lines.some((l) => /YOU LEAD WITH/.test(l)), `you-lead: ${lines.join(" | ")}`);
+  console.log("ok: YOU uses second-person verbs");
+}
+
+{
   const m = fightMatch();
   const you = m.fighters[0];
   you.y = 900;

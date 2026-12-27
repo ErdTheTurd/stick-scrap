@@ -171,6 +171,22 @@ function playerLabel(m, slot) {
   return (m.players[slot]?.name || COLOR_NAMES[slot] || "Someone").toUpperCase();
 }
 
+function isYou(name) {
+  return String(name).toUpperCase() === "YOU";
+}
+
+function hasVerb(name) {
+  return isYou(name) ? "HAVE" : "HAS";
+}
+
+function leadVerb(name) {
+  return isYou(name) ? "LEAD" : "LEADS";
+}
+
+function winVerb(name) {
+  return isYou(name) ? "WIN" : "WINS";
+}
+
 function pushCallout(m, text, opts = {}) {
   if (!m.callouts) m.callouts = [];
   while (m.callouts.length >= 3) m.callouts.shift();
@@ -912,9 +928,9 @@ export function step(m, inputs, dt) {
         m.phase = "done";
         m.matchWinner = m.winner;
         m.wantStats = false;
-        pushCallout(m, `${winName} WINS THE MATCH! 🏆`, { slot: m.winner, life: 3.2 });
+        pushCallout(m, `${winName} ${winVerb(winName)} THE MATCH! 🏆`, { slot: m.winner, life: 3.2 });
       } else {
-        pushCallout(m, `${winName} WINS THE ROUND! 👑`, { slot: m.winner, life: 2.6 });
+        pushCallout(m, `${winName} ${winVerb(winName)} THE ROUND! 👑`, { slot: m.winner, life: 2.6 });
       }
     } else {
       m.winner = null;
@@ -960,14 +976,15 @@ export function buildFactoids(m) {
   const pickups = ranked("pickups");
   const wins = ranked("wins");
 
-  if (kills[0]?.v > 0) add(`💀 ${kills[0].name} HAS ${kills[0].v} KILL${kills[0].v === 1 ? "" : "S"}. WATCH OUT!`);
-  if (falls[0]?.v > 0) add(`💨 ${falls[0].name} HAS FALLEN OFF THE MAP ${falls[0].v} TIME${falls[0].v === 1 ? "" : "S"}. GET BETTER ${falls[0].name}!`);
+  if (kills[0]?.v > 0) add(`💀 ${kills[0].name} ${hasVerb(kills[0].name)} ${kills[0].v} KILL${kills[0].v === 1 ? "" : "S"}. WATCH OUT!`);
+  if (falls[0]?.v > 0) add(`💨 ${falls[0].name} ${hasVerb(falls[0].name)} FALLEN OFF THE MAP ${falls[0].v} TIME${falls[0].v === 1 ? "" : "S"}. GET BETTER ${falls[0].name}!`);
   if (shots[0]?.v > 0) add(`🔫 DONT GET INTO A FIRE FIGHT WITH ${shots[0].name} THEY HAVE FIRED ${shots[0].v} SHOTS`);
   if (pickups[0]?.v > 0) add(`🎁 ${pickups[0].name} GRABBED THE MOST WEAPONS (${pickups[0].v})`);
-  if (deaths[0]?.v > 0) add(`☠️ ${deaths[0].name} HAS DIED ${deaths[0].v} TIME${deaths[0].v === 1 ? "" : "S"}`);
-  if (wins[0]?.v > 0) add(`👑 ${wins[0].name} LEADS WITH ${wins[0].v} ROUND WIN${wins[0].v === 1 ? "" : "S"}`);
+  if (deaths[0]?.v > 0) add(`☠️ ${deaths[0].name} ${hasVerb(deaths[0].name)} DIED ${deaths[0].v} TIME${deaths[0].v === 1 ? "" : "S"}`);
+  if (wins[0]?.v > 0) add(`👑 ${wins[0].name} ${leadVerb(wins[0].name)} WITH ${wins[0].v} ROUND WIN${wins[0].v === 1 ? "" : "S"}`);
   if (kills.length > 1 && kills[kills.length - 1].v === 0 && kills[0].v > 0) {
-    add(`😅 ${kills[kills.length - 1].name} STILL HAS ZERO KILLS`);
+    const zero = kills[kills.length - 1];
+    add(`😅 ${zero.name} STILL ${hasVerb(zero.name)} ZERO KILLS`);
   }
   if (!lines.length) {
     add("📊 STATS SO FAR... NOTHING TO BRAG ABOUT YET");

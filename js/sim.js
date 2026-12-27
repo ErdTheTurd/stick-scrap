@@ -69,6 +69,9 @@ export function createMatch(players, seed = (Math.random() * 1e9) | 0) {
     wantStats: false,
     factoid: null,
     factoidT: 0,
+    callouts: [],
+    multiKill: null,
+    firstBlood: false,
   };
   startRound(m);
   return m;
@@ -147,9 +150,109 @@ function freshFighter(i, s) {
     punchKind: 1,
     fireHeld: false,
     deaths: 0,
+    streak: 0,
     rag: null,
     stand: null,
   };
+}
+
+const MULTI_WINDOW = 3.2;
+const WEAPON_EMOJI = {
+  pistol: "🔫",
+  shotgun: "💥",
+  uzi: "🔫",
+  rifle: "🎯",
+  sword: "⚔️",
+  hammer: "🔨",
+};
+const CALLABLE_WEAPONS = new Set(["shotgun", "uzi", "rifle", "sword", "hammer"]);
+
+function playerLabel(m, slot) {
+  return (m.players[slot]?.name || COLOR_NAMES[slot] || "Someone").toUpperCase();
+}
+
+function isYou(name) {
+  return String(name).toUpperCase() === "YOU";
+}
+
+function hasVerb(name) {
+  return isYou(name) ? "HAVE" : "HAS";
+}
+
+function leadVerb(name) {
+  return isYou(name) ? "LEAD" : "LEADS";
+}
+
+function winVerb(name) {
+  return isYou(name) ? "WIN" : "WINS";
+}
+
+function pushCallout(m, text, opts = {}) {
+  if (!m.callouts) m.callouts = [];
+  while (m.callouts.length >= 3) m.callouts.shift();
+  const life = opts.life ?? 2.3;
+  m.callouts.push({
+    text,
+    life,
+    max: life,
+    slot: opts.slot ?? null,
+  });
+}
+
+function ageCallouts(m, dt) {
+  if (!m.callouts?.length) return;
+  for (const c of m.callouts) c.life -= dt;
+  m.callouts = m.callouts.filter((c) => c.life > 0);
+}
+
+function multiLabel(n) {
+  if (n === 2) return "DOUBLE KILL! 💥";
+  if (n === 3) return "TRIPLE KILL! 🔥";
+  if (n === 4) return "QUAD KILL! ☠️";
+  if (n >= 5) return "MEGA KILL! 😱";
+  return null;
+}
+
+function streakCallout(name, streak) {
+  if (streak === 3) return `${name} IS ON A TEAR! 🔥`;
+  if (streak === 5) return `${name} CAN'T BE STOPPED! ⚡`;
+  if (streak === 7) return `${name} IS A MENACE! 💀`;
+  if (streak >= 10) return `${name} OWNS THIS SCRAP! 👑`;
+  return null;
+}
+
+function noteKillCallouts(m, victimSlot, killer, cause) {
+  if (m.map?.stats) return;
+  const victimName = playerLabel(m, victimSlot);
+  if (cause === "fall") {
+    pushCallout(m, `${victimName} YEETED OFF THE MAP! 💨`, { slot: victimSlot, life: 2.4 });
+  }
+  const victim = m.fighters[victimSlot];
+  if (victim) victim.streak = 0;
+
+  if (killer == null || killer < 0 || killer === victimSlot) return;
+
+  if (!m.firstBlood) {
+    m.firstBlood = true;
+    pushCallout(m, "FIRST BLOOD! 🩸", { slot: killer, life: 2.0 });
+  }
+
+  const killerF = m.fighters[killer];
+  if (killerF) killerF.streak = (killerF.streak || 0) + 1;
+  const killerName = playerLabel(m, killer);
+  const streak = killerF?.streak || 1;
+  const streakLine = streakCallout(killerName, streak);
+  if (streakLine) pushCallout(m, streakLine, { slot: killer, life: 2.5 });
+
+  const now = m.time || 0;
+  if (m.multiKill && m.multiKill.slot === killer && now - m.multiKill.at <= MULTI_WINDOW) {
+    m.multiKill.count += 1;
+    m.multiKill.at = now;
+  } else {
+    m.multiKill = { slot: killer, count: 1, at: now };
+  }
+  const multiLine = multiLabel(m.multiKill.count);
+  if (multiLine) pushCallout(m, multiLine, { slot: killer, life: 2.6 });
 }
 
 function loadMap(m, index) {
@@ -177,6 +280,8 @@ function startRound(m) {
   m.prevMap = null;
   m.factoid = null;
   m.factoidT = 0;
+  m.multiKill = null;
+  m.firstBlood = false;
   m.events.push({ t: "round", map: map.name });
 }
 
@@ -229,6 +334,8 @@ function finishTravel(m) {
   m.winner = null;
   m.factoid = null;
   m.factoidT = 0;
+  m.multiKill = null;
+  m.firstBlood = false;
   m.events.push({ t: "round", map: m.map.name });
 }
 
@@ -308,7 +415,7 @@ function kill(m, f, killer, cause) {
   f.hp = 0;
   killRagdoll(f, f.lastKx || 0, f.lastKy || -200);
   burst(m, f.x, f.y - 30, COLORS[f.slot], 22, 380);
-  m.events.push({ t: "die", slot: f.slot, killer });
+  m.events.push({ t: "die", slot: f.slot, killer, cause: cause || null });
   // Stats podium is not a fight: punches and falls there must not change totals.
   if (!m.map?.stats) {
     const victim = m.players[f.slot];
@@ -320,6 +427,7 @@ function kill(m, f, killer, cause) {
       const killerP = m.players[killer];
       if (killerP) killerP.kills = (killerP.kills || 0) + 1;
     }
+    noteKillCallouts(m, f.slot, killer, cause);
   }
   if (f.weapon) {
     m.drops.push({ x: f.x, y: f.y - 30, vx: (m.rng() - 0.5) * 200, vy: -250, weapon: f.weapon, ammo: f.ammo, grounded: false, life: 14 });
@@ -463,6 +571,7 @@ function explode(m, b, from) {
   burst(m, b.x, b.y - 20, "#e8742a", 30, 520);
   burst(m, b.x, b.y - 20, "#2a2622", 14, 300);
   m.events.push({ t: "boom", x: b.x, y: b.y });
+  if (!m.map?.stats) pushCallout(m, "KABOOM! 💥", { life: 1.6 });
   for (const o of m.fighters) {
     if (!o.alive) continue;
     const dx = o.x - b.x;
@@ -492,7 +601,15 @@ function tryPickup(m, f) {
       d.taken = true;
       const grabber = m.players[f.slot];
       if (grabber && !m.map?.stats) grabber.pickups = (grabber.pickups || 0) + 1;
-      m.events.push({ t: "pickup", slot: f.slot });
+      m.events.push({ t: "pickup", slot: f.slot, weapon: d.weapon });
+      if (!m.map?.stats && CALLABLE_WEAPONS.has(d.weapon)) {
+        const w = WEAPONS[d.weapon];
+        const emoji = WEAPON_EMOJI[d.weapon] || "🎁";
+        pushCallout(m, `${playerLabel(m, f.slot)} GRABBED A ${w.name.toUpperCase()}! ${emoji}`, {
+          slot: f.slot,
+          life: 2.0,
+        });
+      }
       break;
     }
   }
@@ -531,6 +648,7 @@ export function step(m, inputs, dt) {
   m.time += dt;
   m.events = m.events.filter((e) => e.fresh === undefined);
   for (const e of m.events) e.fresh = false;
+  ageCallouts(m, dt);
 
   for (const p of m.parts) {
     p.life -= dt;
@@ -805,14 +923,19 @@ export function step(m, inputs, dt) {
       m.crown = m.winner;
       m.players[m.winner].wins += 1;
       m.events.push({ t: "win", slot: m.winner });
+      const winName = playerLabel(m, m.winner);
       if (m.players[m.winner].wins >= WINS_NEEDED) {
         m.phase = "done";
         m.matchWinner = m.winner;
         m.wantStats = false;
+        pushCallout(m, `${winName} ${winVerb(winName)} THE MATCH! 🏆`, { slot: m.winner, life: 3.2 });
+      } else {
+        pushCallout(m, `${winName} ${winVerb(winName)} THE ROUND! 👑`, { slot: m.winner, life: 2.6 });
       }
     } else {
       m.winner = null;
       m.events.push({ t: "draw" });
+      pushCallout(m, "EVERYBODY LOST! 🙃", { life: 2.2 });
     }
   }
 }
@@ -829,11 +952,10 @@ export function rematch(m) {
   m.wantStats = false;
   m.factoid = null;
   m.factoidT = 0;
+  m.callouts = [];
+  m.multiKill = null;
+  m.firstBlood = false;
   startRound(m);
-}
-
-function playerLabel(m, slot) {
-  return (m.players[slot]?.name || COLOR_NAMES[slot] || "Someone").toUpperCase();
 }
 
 // Stick Fight style: one loud all-caps factoid about a notable player.
@@ -854,18 +976,19 @@ export function buildFactoids(m) {
   const pickups = ranked("pickups");
   const wins = ranked("wins");
 
-  if (kills[0]?.v > 0) add(`${kills[0].name} HAS ${kills[0].v} KILL${kills[0].v === 1 ? "" : "S"}. WATCH OUT!`);
-  if (falls[0]?.v > 0) add(`${falls[0].name} HAS FALLEN OFF THE MAP ${falls[0].v} TIME${falls[0].v === 1 ? "" : "S"}. GET BETTER ${falls[0].name}!`);
-  if (shots[0]?.v > 0) add(`DONT GET INTO A FIRE FIGHT WITH ${shots[0].name} THEY HAVE FIRED ${shots[0].v} SHOTS`);
-  if (pickups[0]?.v > 0) add(`${pickups[0].name} GRABBED THE MOST WEAPONS (${pickups[0].v})`);
-  if (deaths[0]?.v > 0) add(`${deaths[0].name} HAS DIED ${deaths[0].v} TIME${deaths[0].v === 1 ? "" : "S"}`);
-  if (wins[0]?.v > 0) add(`${wins[0].name} LEADS WITH ${wins[0].v} ROUND WIN${wins[0].v === 1 ? "" : "S"}`);
+  if (kills[0]?.v > 0) add(`💀 ${kills[0].name} ${hasVerb(kills[0].name)} ${kills[0].v} KILL${kills[0].v === 1 ? "" : "S"}. WATCH OUT!`);
+  if (falls[0]?.v > 0) add(`💨 ${falls[0].name} ${hasVerb(falls[0].name)} FALLEN OFF THE MAP ${falls[0].v} TIME${falls[0].v === 1 ? "" : "S"}. GET BETTER ${falls[0].name}!`);
+  if (shots[0]?.v > 0) add(`🔫 DONT GET INTO A FIRE FIGHT WITH ${shots[0].name} THEY HAVE FIRED ${shots[0].v} SHOTS`);
+  if (pickups[0]?.v > 0) add(`🎁 ${pickups[0].name} GRABBED THE MOST WEAPONS (${pickups[0].v})`);
+  if (deaths[0]?.v > 0) add(`☠️ ${deaths[0].name} ${hasVerb(deaths[0].name)} DIED ${deaths[0].v} TIME${deaths[0].v === 1 ? "" : "S"}`);
+  if (wins[0]?.v > 0) add(`👑 ${wins[0].name} ${leadVerb(wins[0].name)} WITH ${wins[0].v} ROUND WIN${wins[0].v === 1 ? "" : "S"}`);
   if (kills.length > 1 && kills[kills.length - 1].v === 0 && kills[0].v > 0) {
-    add(`${kills[kills.length - 1].name} STILL HAS ZERO KILLS`);
+    const zero = kills[kills.length - 1];
+    add(`😅 ${zero.name} STILL ${hasVerb(zero.name)} ZERO KILLS`);
   }
   if (!lines.length) {
-    add("STATS SO FAR... NOTHING TO BRAG ABOUT YET");
-    add("KEEP FIGHTING");
+    add("📊 STATS SO FAR... NOTHING TO BRAG ABOUT YET");
+    add("⚔️ KEEP FIGHTING");
   }
   return lines;
 }
@@ -933,6 +1056,7 @@ export function snapshot(m) {
     fd: m.fightsDone || 0,
     ws: m.wantStats ? 1 : 0,
     fo: m.factoid || null,
+    co: (m.callouts || []).map((c) => [c.text, r2(c.life), r2(c.max), c.slot == null ? -1 : c.slot]),
     kd: m.players.map((p) => [p.name, p.kind]),
     gd: m.players.map((p) => (p.godMode ? 1 : 0)),
     f: m.fighters.map((f) => [r1(f.x), r1(f.y), r1(f.vx), r1(f.vy), f.face, r2(f.aim), Math.max(0, Math.round(f.hp)), f.alive ? 1 : 0, f.weapon || 0, f.ammo, r2(f.swing), r2(f.hurt), r2(f.walk), f.grounded ? 1 : 0, f.punchSide, packRagdoll(f), r2(f.charge || 0), f.charging ? 1 : 0, f.punchKind ?? 1]),
@@ -961,6 +1085,12 @@ export function fromSnapshot(s, prev) {
   m.fightsDone = s.fd || 0;
   m.wantStats = !!s.ws;
   m.factoid = s.fo || null;
+  m.callouts = (s.co || []).map((a) => ({
+    text: a[0],
+    life: a[1],
+    max: a[2] || a[1],
+    slot: a[3] < 0 ? null : a[3],
+  }));
   m.players = s.kd.map((k, i) => {
     const st = (s.st && s.st[i]) || [0, 0, 0, 0, 0];
     return {
@@ -1005,6 +1135,7 @@ export function tickParts(m, dt) {
     p.y += p.vy * dt;
   }
   m.parts = m.parts.filter((p) => p.life > 0);
+  ageCallouts(m, dt);
 }
 
 export function spawnPartsFor(m, ev) {

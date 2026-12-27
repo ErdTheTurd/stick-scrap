@@ -6,9 +6,19 @@ import { blinkAlpha } from "./props.js";
 // Visual style follows the flat, painted look of stick-figure platform brawlers:
 // dark moody backdrops, chunky unoutlined platforms with a bright top lip,
 // and thick single-color stick figures with round heads.
-const DISPLAY = "'Bangers', 'Lilita One', Impact, sans-serif";
-const UI = "'Lilita One', 'Trebuchet MS', sans-serif";
+// Emoji fonts must stay in the stack so canvas factoids/callouts actually show glyphs.
+const EMOJI = '"Noto Color Emoji", "Segoe UI Emoji", "Apple Color Emoji", "EmojiOne Color"';
+const DISPLAY = `'Bangers', 'Lilita One', ${EMOJI}, Impact, sans-serif`;
+const UI = `'Lilita One', ${EMOJI}, 'Trebuchet MS', sans-serif`;
 const INK = "#10131c";
+
+function hasEmoji(text) {
+  try {
+    return /\p{Extended_Pictographic}/u.test(String(text));
+  } catch {
+    return /[\u{1F300}-\u{1FAFF}]/u.test(String(text));
+  }
+}
 
 const THEMES = {
 
@@ -829,6 +839,28 @@ function wrapWords(ctx, text, maxW) {
   return lines;
 }
 
+function paintLoudText(ctx, text, x, y, color) {
+  // Color emoji fonts often look wrong under strokeText; use a hard shadow instead.
+  if (hasEmoji(text)) {
+    ctx.shadowColor = "rgba(8, 10, 16, 0.9)";
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetX = 4;
+    ctx.shadowOffsetY = 4;
+    ctx.fillStyle = color || "#ffffff";
+    ctx.fillText(text, x, y);
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.shadowColor = "transparent";
+    return;
+  }
+  ctx.lineWidth = 10;
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = "rgba(8, 10, 16, 0.85)";
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = color || "#ffffff";
+  ctx.fillText(text, x, y);
+}
+
 function centerText(ctx, lines, startY = 170) {
   ctx.save();
   ctx.textAlign = "center";
@@ -836,14 +868,9 @@ function centerText(ctx, lines, startY = 170) {
   let y = startY;
   for (const l of lines) {
     ctx.font = l.font || `64px ${DISPLAY}`;
-    ctx.lineWidth = 10;
-    ctx.lineJoin = "round";
-    ctx.strokeStyle = "rgba(8, 10, 16, 0.85)";
     const chunks = l.wrap ? wrapWords(ctx, l.text, l.wrap) : [l.text];
     for (const chunk of chunks) {
-      ctx.strokeText(chunk, W / 2, y);
-      ctx.fillStyle = l.color || "#ffffff";
-      ctx.fillText(chunk, W / 2, y);
+      paintLoudText(ctx, chunk, W / 2, y, l.color || "#ffffff");
       y += l.gap || 66;
     }
   }
@@ -865,6 +892,31 @@ function drawFactoid(ctx, m) {
     ],
     120,
   );
+}
+
+function drawCallouts(ctx, m) {
+  const list = m.callouts;
+  if (!list?.length) return;
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  // Keep callouts under the HUD and above the scrap — Stick Fight–style pop text.
+  let y = 96;
+  for (const c of list) {
+    const fade = Math.max(0, Math.min(1, c.life / Math.max(0.05, c.max * 0.35)));
+    const pop = Math.min(1, (c.max - c.life) / 0.12);
+    const scale = 0.86 + 0.14 * pop;
+    ctx.globalAlpha = 0.25 + 0.75 * fade;
+    ctx.save();
+    ctx.translate(W / 2, y);
+    ctx.scale(scale, scale);
+    ctx.font = `40px ${DISPLAY}`;
+    const color = c.slot != null && COLORS[c.slot] ? COLORS[c.slot] : "#ffffff";
+    paintLoudText(ctx, c.text, 0, 0, color);
+    ctx.restore();
+    y += 44;
+  }
+  ctx.restore();
 }
 
 
@@ -1178,8 +1230,8 @@ export function drawMatch(ctx, m, view = {}) {
   if (m.phase === "intro") {
     if (map.stats) {
       centerText(ctx, [
-        { text: "STATS", font: `92px ${DISPLAY}`, color: "#ffffff" },
-        { text: "Take a breath", font: `36px ${DISPLAY}`, color: "#f2d27a" },
+        { text: "📊 STATS", font: `92px ${DISPLAY}`, color: "#ffffff" },
+        { text: "Take a breath ☕", font: `36px ${DISPLAY}`, color: "#f2d27a" },
       ]);
     } else {
       centerText(ctx, [
@@ -1201,21 +1253,22 @@ export function drawMatch(ctx, m, view = {}) {
     }
   } else if (m.phase === "over") {
     const text = map.stats
-      ? "Back to the scrap"
+      ? "Back to the scrap ⚔️"
       : m.winner == null
-        ? "Nobody wins that one"
-        : `${winnerName(m, m.winner)} wins the round`;
+        ? "Nobody wins that one 🙃"
+        : `${winnerName(m, m.winner)} wins the round 👑`;
     centerText(ctx, [{ text, color: m.winner == null || map.stats ? "#ffffff" : COLORS[m.winner], font: `76px ${DISPLAY}` }]);
   } else if (m.phase === "travel") {
     const text = m.winner == null
-      ? (map.stats ? "Stats" : "Next round")
-      : `${winnerName(m, m.winner)} wins the round`;
+      ? (map.stats ? "📊 Stats" : "Next round")
+      : `${winnerName(m, m.winner)} wins the round 👑`;
     centerText(ctx, [{ text, color: m.winner == null ? "#ffffff" : COLORS[m.winner], font: `64px ${DISPLAY}` }]);
   } else if (m.phase === "done") {
-    const lines = [{ text: `${winnerName(m, m.matchWinner)} wins the match!`, color: COLORS[m.matchWinner], font: `84px ${DISPLAY}` }];
+    const lines = [{ text: `${winnerName(m, m.matchWinner)} wins the match! 🏆`, color: COLORS[m.matchWinner], font: `84px ${DISPLAY}` }];
     if (view.doneHint) lines.push({ text: view.doneHint, font: `30px ${UI}` });
     centerText(ctx, lines);
   }
+  if (!(m.phase === "fight" && map.stats)) drawCallouts(ctx, m);
   if (view.banner) centerText(ctx, [{ text: view.banner, font: `34px ${DISPLAY}`, color: "#ff7a66" }]);
 }
 

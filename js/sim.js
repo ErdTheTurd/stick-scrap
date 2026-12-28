@@ -757,12 +757,13 @@ export function step(m, inputs, dt) {
         // so the fighter visibly launches instead of leaving a heap on the floor.
         if (f.rag) f.rag.loose = Math.min(f.rag.loose, 0.35);
         m.events.push({ t: "jump" });
-      } else {
-        // Unlimited air jumps; edge-triggered via jumpHeld (hold does not spam).
-        // Knocked airborne with jumps==0 still gets a full first jump.
+      } else if (isGod(m, f) || f.jumps < 2) {
+        // Without god mode: one air jump until landing. With god mode: unlimited.
+        // Leaving the ground without jumping (ledge, knockback) still gives a
+        // full-strength jump, but it uses up the single air jump.
         const airJump = f.jumps >= 1;
         f.vy = airJump ? JUMP * 0.88 : JUMP;
-        f.jumps = (f.jumps || 0) + 1;
+        f.jumps = Math.max(f.jumps, 1) + 1;
         if (f.rag) f.rag.loose = Math.min(f.rag.loose, airJump ? 0.2 : 0.35);
         if (airJump) burst(m, f.x, f.y, "#8a7f6a", 5, 120);
         m.events.push({ t: "jump" });
@@ -811,7 +812,7 @@ export function step(m, inputs, dt) {
       if (hz.type === "lava" && overlap(f.x - PW / 2, f.y - PH, PW, PH, hz)) kill(m, f, -1);
     }
     // Leave the arena on any side and you are out — including above the top,
-    // so unlimited air jumps cannot keep a round from ending.
+    // so climbing cannot stall a round. God mode ignores this, like any knockout.
     if (f.y > H + 80 || f.y < -80 || f.x < -80 || f.x > W + 80) {
       if (map.stats) {
         // Keep the podium populated: put wanderers back on their colored block.
@@ -821,6 +822,7 @@ export function step(m, inputs, dt) {
         f.vx = 0;
         f.vy = 0;
         f.grounded = false;
+        f.jumps = 0;
       } else {
         kill(m, f, -1, "fall");
       }

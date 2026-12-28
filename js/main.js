@@ -394,6 +394,8 @@ async function joinOnline(code) {
     game.net = net;
     await net.ready;
     net.send({ type: "hello" });
+    // God mode outlives a room on this side, so a new host has to be told.
+    if (game.myGodMode) net.send({ type: "god", on: true });
   } catch (err) {
     leaveAll();
     notice("Could not connect online. Try again.");
@@ -899,7 +901,10 @@ function updatePlay(dt) {
       void inp;
     }
     for (let i = 1; i < m.players.length; i++) {
-      if (m.players[i].kind === "human" && ![...slots.values()].includes(i)) m.players[i].kind = "cpu";
+      if (m.players[i].kind === "human" && ![...slots.values()].includes(i)) {
+        m.players[i].kind = "cpu";
+        m.players[i].godMode = false;
+      }
     }
   }
 

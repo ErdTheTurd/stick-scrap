@@ -757,8 +757,9 @@ export function step(m, inputs, dt) {
         // so the fighter visibly launches instead of leaving a heap on the floor.
         if (f.rag) f.rag.loose = Math.min(f.rag.loose, 0.35);
         m.events.push({ t: "jump" });
-      } else {
-        // Unlimited air jumps; edge-triggered via jumpHeld (hold does not spam).
+      } else if (isGod(m, f) || f.jumps < 2) {
+        // Without god mode: one air jump (ground + air). With god mode: unlimited.
+        // Edge-triggered via jumpHeld (hold does not spam). Per-fighter via isGod.
         // Knocked airborne with jumps==0 still gets a full first jump.
         const airJump = f.jumps >= 1;
         f.vy = airJump ? JUMP * 0.88 : JUMP;
@@ -811,7 +812,7 @@ export function step(m, inputs, dt) {
       if (hz.type === "lava" && overlap(f.x - PW / 2, f.y - PH, PW, PH, hz)) kill(m, f, -1);
     }
     // Leave the arena on any side and you are out — including above the top,
-    // so unlimited air jumps cannot keep a round from ending.
+    // so god-mode air climbs cannot stall a round for anyone who can still die.
     if (f.y > H + 80 || f.y < -80 || f.x < -80 || f.x > W + 80) {
       if (map.stats) {
         // Keep the podium populated: put wanderers back on their colored block.

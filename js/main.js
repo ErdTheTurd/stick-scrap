@@ -525,8 +525,8 @@ function onlineSelfInput(f) {
 
 
 const CONTROLS = [
-  { id: "wasd", label: "WASD", detail: "A and D move, W or Up jumps (air jumps unlimited), S drops through / fast falls" },
-  { id: "arrows", label: "Arrow Keys", detail: "Left and Right move, Up jumps (air jumps unlimited), Down drops through / fast falls" },
+  { id: "wasd", label: "WASD", detail: "A and D move, W or Up jumps (one air jump; /god-mode for unlimited), S drops through / fast falls" },
+  { id: "arrows", label: "Arrow Keys", detail: "Left and Right move, Up jumps (one air jump; /god-mode for unlimited), Down drops through / fast falls" },
 ];
 
 function askControls(pending, code = "") {
@@ -956,8 +956,8 @@ function drawPlay() {
   ctx.textAlign = "center";
   let hint = "";
   if (game.mode === "local") hint = "P1: A D move, W jump, F shoot     P2: arrows move, Up jump, / or Enter shoot";
-  else if (game.scheme === "arrows") hint = "Arrows move, Up jumps (press again in air), mouse aims, click or F shoots";
-  else hint = "A D move, W or Up jump (press again in air), mouse aims, click or F shoots";
+  else if (game.scheme === "arrows") hint = "Arrows move, Up jumps (one air jump), mouse aims, click or F shoots";
+  else hint = "A D move, W or Up jump (one air jump), mouse aims, click or F shoots";
   if (m.phase === "intro") {
     ctx.textAlign = "center";
     ctx.fillStyle = "rgba(255,255,255,0.75)";

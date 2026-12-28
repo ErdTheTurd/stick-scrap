@@ -167,7 +167,36 @@ function edgeAirPresses(m, you, n, other = empty()) {
   m.fighters[1].grounded = false;
   step(m, [empty(), empty()], 1 / 60);
   assert(m.fighters.every((f) => !f.alive), "fighters above the top bound should be knocked out");
+  assert(m.phase === "over", `round should end, phase=${m.phase}`);
   console.log("ok: climbing off the top still ends the round");
+}
+
+{
+  // Leaving the ground without jumping (ledge or knockback) allows one air jump, not two.
+  const m = fightMatch();
+  const you = m.fighters[0];
+  placeOnSpawn(you, m);
+  you.y -= 150;
+  you.grounded = false;
+  const air = edgeAirPresses(m, you, 2);
+  assert(air[0].boosted, "first press after leaving a ledge should jump");
+  assert(!air[1].boosted, "second press after leaving a ledge should do nothing");
+  console.log("ok: walking off a ledge leaves one air jump");
+}
+
+{
+  // Being put back on the Stats podium restores jumps.
+  globalThis.__forceMap = "Stats";
+  const m = createMatch([{ kind: "human", name: "A" }, { kind: "human", name: "B" }]);
+  assert(m.map.stats, "expected the Stats map");
+  m.phase = "fight";
+  const you = m.fighters[0];
+  you.x = -200;
+  you.jumps = 2;
+  you.grounded = false;
+  step(m, [empty(), empty()], 1 / 60);
+  assert(you.jumps === 0, `podium return should reset jumps, got ${you.jumps}`);
+  console.log("ok: podium return resets jumps");
 }
 
 {
